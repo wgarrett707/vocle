@@ -6,8 +6,10 @@ export const GAME_NAME = 'Vocle';
 // Puzzle #1. Puzzle numbers are counted in days from this date.
 export const EPOCH_DATE = '2026-12-04';
 
-// Hour (UTC) at which everyone switches to the next puzzle.
-export const RESET_HOUR_UTC = 0;
+// Everyone switches to the next puzzle at midnight in this time zone (New York, so midnight
+// EST in winter and EDT in summer). RESET_LABEL is how the help screen words it.
+export const RESET_TIME_ZONE = 'America/New_York';
+export const RESET_LABEL = 'midnight ET';
 
 export const MAX_ATTEMPTS = 5;
 export const CLIP_SECONDS = 5;

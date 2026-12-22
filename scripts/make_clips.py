@@ -49,7 +49,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 from collections import Counter
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -1015,8 +1015,18 @@ def is_taken(puzzles: dict, day: str) -> bool:
     return day in puzzles and not puzzles[day].get("filler")
 
 
+def puzzle_today() -> date:
+    """Today's puzzle date: the game switches days at midnight New York time
+    (RESET_TIME_ZONE in public/js/config.js)."""
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo("America/New_York")).date()
+    except Exception:  # no time zone data (Windows without the tzdata package): EST
+        return (datetime.now(timezone.utc) - timedelta(hours=5)).date()
+
+
 def next_free_date(puzzles: dict) -> str:
-    d = datetime.now(timezone.utc).date()
+    d = puzzle_today()
     while is_taken(puzzles, d.isoformat()):
         d = date.fromordinal(d.toordinal() + 1)
     return d.isoformat()

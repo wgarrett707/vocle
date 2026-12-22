@@ -12,19 +12,42 @@
 // hash can be brute-forced). Real secrecy would need a server.
 
 import { sha256Hex, sha256Of } from './sha256.js';
-import { EPOCH_DATE, RESET_HOUR_UTC } from './config.js';
+import { EPOCH_DATE, RESET_TIME_ZONE } from './config.js';
 
 const DAY_MS = 86400000;
 
 /** The puzzle date (YYYY-MM-DD) that is live at the given moment. */
 export function currentPuzzleDate(now = Date.now()) {
-  return new Date(now - RESET_HOUR_UTC * 3600000).toISOString().slice(0, 10);
+  const p = zoneParts(now);
+  return `${p.year}-${p.month}-${p.day}`;
 }
 
 /** Timestamp at which the puzzle after `date` goes live. */
 export function nextResetTime(date) {
   const [y, m, d] = date.split('-').map(Number);
-  return Date.UTC(y, m - 1, d + 1, RESET_HOUR_UTC);
+  const wall = Date.UTC(y, m - 1, d + 1); // midnight of the next day, as if the zone were UTC
+  let t = wall - zoneOffset(wall);
+  t = wall - zoneOffset(t); // again at the result, in case the offset differs (DST)
+  return t;
+}
+
+const zoneFormat = new Intl.DateTimeFormat('en-US', {
+  timeZone: RESET_TIME_ZONE, hourCycle: 'h23',
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+});
+
+/** The wall-clock date and time in RESET_TIME_ZONE at the given moment. */
+function zoneParts(t) {
+  const out = {};
+  for (const { type, value } of zoneFormat.formatToParts(t)) out[type] = value;
+  return out;
+}
+
+/** How far RESET_TIME_ZONE's clock is ahead of UTC at moment t, in ms (negative for New York). */
+function zoneOffset(t) {
+  const p = zoneParts(t);
+  const wall = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
+  return wall - Math.floor(t / 1000) * 1000;
 }
 
 export function puzzleNumber(date) {

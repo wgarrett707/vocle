@@ -1,5 +1,5 @@
 import {
-  GAME_NAME, MAX_ATTEMPTS, CLIP_SECONDS, MAX_SUGGESTIONS, RESET_HOUR_UTC,
+  GAME_NAME, MAX_ATTEMPTS, CLIP_SECONDS, MAX_SUGGESTIONS, RESET_LABEL,
   ARTISTS_URL, PUZZLES_URL, ALLOW_DEBUG_PARAMS, CLIP_COLORS, SHOW_RESET_BUTTON,
 } from './config.js';
 import {
@@ -93,7 +93,7 @@ const currentClip = () => Math.min(ctx.game.attempts.length, MAX_ATTEMPTS - 1);
 async function main() {
   document.title = GAME_NAME;
   document.querySelectorAll('[data-game-name]').forEach((n) => { n.textContent = GAME_NAME; });
-  $('reset-time').textContent = `${String(RESET_HOUR_UTC).padStart(2, '0')}:00 UTC`;
+  $('reset-time').textContent = RESET_LABEL;
   wireDialogs();
   wireAccount();
 
