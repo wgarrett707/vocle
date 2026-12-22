@@ -8,9 +8,6 @@ import {
 import { ArtistIndex } from './search.js';
 import { ClipPlayer } from './player.js';
 import * as store from './storage.js';
-import {
-  BarField, hexToRgb,
-} from './dots.js';
 import { SmoothWave } from './wave.js';
 import { accountsEnabled, initAccount, onAccount, signIn, signOut } from './account.js';
 
@@ -582,7 +579,7 @@ function renderStats() {
         const today = todayWin === i + 1;
         return h('div', { class: `dist-row${today ? ' today' : ''}`, style: `--c:${clipColor(i)}` },
           h('span', { text: String(i + 1) }),
-          h('canvas', { class: `bar${today ? ' today' : ''}`, 'data-value': String(count / max), 'data-clip': String(i) }),
+          h('span', { class: 'bar' }, h('span', { class: 'bar-fill', style: `width:${(count / max) * 100}%` })),
           h('span', { class: 'count', text: String(count) }));
       })),
     ctx.game && isOver()
@@ -597,8 +594,6 @@ function renderStats() {
         }))
       : '',
   );
-  document.querySelectorAll('#stats-body .bar').forEach((bar) =>
-    new BarField(bar, { value: Number(bar.dataset.value), hue: hexToRgb(clipColor(Number(bar.dataset.clip))) }));
 }
 
 // ---------------------------------------------------------------------------
