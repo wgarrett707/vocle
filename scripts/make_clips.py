@@ -1009,9 +1009,15 @@ def cmd_songs(query: str, limit: int) -> None:
         log(f"{s['rank']:>4}. {s['streams']:>15,}  {s['title']}  ({s['source']})")
 
 
+def is_taken(puzzles: dict, day: str) -> bool:
+    """A day with a real puzzle. Filler days (a stand-in puzzle repeated until real ones
+    exist, marked "filler": true) count as free."""
+    return day in puzzles and not puzzles[day].get("filler")
+
+
 def next_free_date(puzzles: dict) -> str:
     d = datetime.now(timezone.utc).date()
-    while d.isoformat() in puzzles:
+    while is_taken(puzzles, d.isoformat()):
         d = date.fromordinal(d.toordinal() + 1)
     return d.isoformat()
 
@@ -1023,7 +1029,8 @@ def write_puzzles(puzzles: dict) -> None:
             parts.append(f"  {json.dumps(key)}: {json.dumps(val, ensure_ascii=False, indent=2).replace(chr(10), chr(10) + '  ')}")
             continue
         clips = ",\n".join(f"      {json.dumps(c, ensure_ascii=False)}" for c in val["clips"])
-        parts.append(f'  {json.dumps(key)}: {{\n    "answer": {json.dumps(val["answer"])},\n'
+        filler = '    "filler": true,\n' if val.get("filler") else ""
+        parts.append(f'  {json.dumps(key)}: {{\n    "answer": {json.dumps(val["answer"])},\n{filler}'
                      f'    "clips": [\n{clips}\n    ]\n  }}')
     PUZZLES.write_text("{\n" + ",\n".join(parts) + "\n}\n", encoding="utf-8")
 
@@ -1038,7 +1045,7 @@ def cmd_approve(args) -> None:
     puzzles = json.loads(PUZZLES.read_text(encoding="utf-8"))
     day = args.date or next_free_date(puzzles)
     date.fromisoformat(day)
-    if day in puzzles and not args.replace:
+    if is_taken(puzzles, day) and not args.replace:
         raise SystemExit(f"{day} already has a puzzle ({puzzles[day]['answer']}); pass --replace or another --date.")
     dest = ROOT / "content" / "clips" / day
     if dest.exists():
