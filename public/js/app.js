@@ -255,18 +255,20 @@ async function copyToClipboard(text) {
   }
 }
 
-async function share() {
+/** Copies the result. The Share button itself turns grey and says "Copied" for a moment. */
+async function share(event) {
+  const btn = event?.currentTarget;
   const ok = await copyToClipboard(shareText());
-  toast(ok ? 'Copied' : 'Copy failed');
-}
-
-let toastTimer = 0;
-function toast(message) {
-  const t = $('toast');
-  t.textContent = message;
-  t.classList.add('show');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+  $('announce').textContent = ok ? 'Copied' : 'Copy failed'; // for screen readers
+  if (!btn) return;
+  clearTimeout(btn.copiedTimer);
+  btn.textContent = ok ? 'Copied' : 'Copy failed';
+  btn.classList.add('copied');
+  btn.copiedTimer = setTimeout(() => {
+    btn.textContent = 'Share';
+    btn.classList.remove('copied');
+    $('announce').textContent = '';
+  }, 2000);
 }
 
 // ---------------------------------------------------------------------------
