@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#1c1c1c">
+  <meta name="description" content="Guess the singer from 5 seconds of isolated vocals. A new puzzle every day.">
+  <title>Vocle</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230a0a0a'/%3E%3Cg fill='%23fff' opacity='.1'%3E%3Crect x='9' y='3' width='4' height='4'/%3E%3Crect x='15' y='3' width='4' height='4'/%3E%3Crect x='21' y='3' width='4' height='4'/%3E%3Crect x='27' y='3' width='4' height='4'/%3E%3Crect x='33' y='3' width='4' height='4'/%3E%3Crect x='39' y='3' width='4' height='4'/%3E%3Crect x='45' y='3' width='4' height='4'/%3E%3Crect x='51' y='3' width='4' height='4'/%3E%3Crect x='9' y='9' width='4' height='4'/%3E%3Crect x='27' y='9' width='4' height='4'/%3E%3Crect x='33' y='9' width='4' height='4'/%3E%3Crect x='51' y='9' width='4' height='4'/%3E%3Crect x='9' y='15' width='4' height='4'/%3E%3Crect x='27' y='15' width='4' height='4'/%3E%3Crect x='33' y='15' width='4' height='4'/%3E%3Crect x='51' y='15' width='4' height='4'/%3E%3Crect x='9' y='21' width='4' height='4'/%3E%3Crect x='27' y='21' width='4' height='4'/%3E%3Crect x='33' y='21' width='4' height='4'/%3E%3Crect x='51' y='21' width='4' height='4'/%3E%3Crect x='9' y='27' width='4' height='4'/%3E%3Crect x='27' y='27' width='4' height='4'/%3E%3Crect x='33' y='27' width='4' height='4'/%3E%3Crect x='51' y='27' width='4' height='4'/%3E%3Crect x='9' y='33' width='4' height='4'/%3E%3Crect x='27' y='33' width='4' height='4'/%3E%3Crect x='33' y='33' width='4' height='4'/%3E%3Crect x='51' y='33' width='4' height='4'/%3E%3Crect x='9' y='39' width='4' height='4'/%3E%3Crect x='15' y='39' width='4' height='4'/%3E%3Crect x='45' y='39' width='4' height='4'/%3E%3Crect x='51' y='39' width='4' height='4'/%3E%3Crect x='9' y='45' width='4' height='4'/%3E%3Crect x='15' y='45' width='4' height='4'/%3E%3Crect x='45' y='45' width='4' height='4'/%3E%3Crect x='51' y='45' width='4' height='4'/%3E%3Crect x='9' y='51' width='4' height='4'/%3E%3Crect x='15' y='51' width='4' height='4'/%3E%3Crect x='21' y='51' width='4' height='4'/%3E%3Crect x='39' y='51' width='4' height='4'/%3E%3Crect x='45' y='51' width='4' height='4'/%3E%3Crect x='51' y='51' width='4' height='4'/%3E%3Crect x='9' y='57' width='4' height='4'/%3E%3Crect x='15' y='57' width='4' height='4'/%3E%3Crect x='21' y='57' width='4' height='4'/%3E%3Crect x='27' y='57' width='4' height='4'/%3E%3Crect x='33' y='57' width='4' height='4'/%3E%3Crect x='39' y='57' width='4' height='4'/%3E%3Crect x='45' y='57' width='4' height='4'/%3E%3Crect x='51' y='57' width='4' height='4'/%3E%3C/g%3E%3Cg fill='%23f2f2f2'%3E%3Crect x='15' y='9' width='4' height='4'/%3E%3Crect x='21' y='9' width='4' height='4'/%3E%3Crect x='39' y='9' width='4' height='4'/%3E%3Crect x='45' y='9' width='4' height='4'/%3E%3Crect x='15' y='15' width='4' height='4'/%3E%3Crect x='21' y='15' width='4' height='4'/%3E%3Crect x='39' y='15' width='4' height='4'/%3E%3Crect x='45' y='15' width='4' height='4'/%3E%3Crect x='15' y='21' width='4' height='4'/%3E%3Crect x='21' y='21' width='4' height='4'/%3E%3Crect x='39' y='21' width='4' height='4'/%3E%3Crect x='45' y='21' width='4' height='4'/%3E%3Crect x='15' y='27' width='4' height='4'/%3E%3Crect x='21' y='27' width='4' height='4'/%3E%3Crect x='39' y='27' width='4' height='4'/%3E%3Crect x='45' y='27' width='4' height='4'/%3E%3Crect x='15' y='33' width='4' height='4'/%3E%3Crect x='21' y='33' width='4' height='4'/%3E%3Crect x='39' y='33' width='4' height='4'/%3E%3Crect x='45' y='33' width='4' height='4'/%3E%3Crect x='21' y='39' width='4' height='4'/%3E%3Crect x='27' y='39' width='4' height='4'/%3E%3Crect x='33' y='39' width='4' height='4'/%3E%3Crect x='39' y='39' width='4' height='4'/%3E%3Crect x='21' y='45' width='4' height='4'/%3E%3Crect x='27' y='45' width='4' height='4'/%3E%3Crect x='33' y='45' width='4' height='4'/%3E%3Crect x='39' y='45' width='4' height='4'/%3E%3Crect x='27' y='51' width='4' height='4'/%3E%3Crect x='33' y='51' width='4' height='4'/%3E%3C/g%3E%3C/svg%3E">
+  <link rel="preload" href="fonts/Rag-Regular.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/BrunoAce-Regular.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="stylesheet" href="css/style.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+
+  <header class="topbar">
+    <div class="top-side">
+      <button class="icon-btn" id="help-btn" type="button" aria-label="How to play">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M9.8 9.6a2.3 2.3 0 0 1 4.4.8c0 1.6-2.2 1.9-2.2 3.4"/><circle cx="12" cy="16.8" r=".5" class="fill"/></svg>
+      </button>
+    </div>
+    <div class="brand">
+      <h1 class="title"><a href="https://vocle.io/" data-game-name>Vocle</a></h1>
+    </div>
+    <div class="top-side end">
+      <!-- TEMPORARY: see SHOW_RESET_BUTTON in js/config.js -->
+      <button class="btn dev-reset" id="reset-btn" type="button" hidden>Reset</button>
+      <button class="icon-btn account-btn" id="account-btn" type="button" aria-label="Account" hidden>
+        <svg class="icon-person" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="3.5"/><path d="M5.5 19a6.5 6.5 0 0 1 13 0"/></svg>
+        <span class="initial" aria-hidden="true"></span>
+      </button>
+      <button class="icon-btn" id="stats-btn" type="button" aria-label="Statistics">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18v-5M12 18V6M18 18v-8"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="page">
+    <div id="message" class="message card" hidden></div>
+
+    <div id="game" hidden>
+      <!-- One row per clip. The clip being played is tall and in its colour; clips already
+           guessed shrink and turn grey, with the guess written inside; the rest wait empty.
+           Built by app.js. -->
+      <ol class="rows" id="rows" aria-label="Clips"></ol>
+
+      <!-- the guess box, fixed to the bottom of the screen -->
+      <form class="guess dock" id="guess-form" autocomplete="off">
+        <div class="combo">
+          <ul class="suggestions" id="suggestions" role="listbox" aria-label="Matching singers" hidden></ul>
+          <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 4.5 4.5"/></svg>
+          <input id="guess-input" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false"
+                 aria-controls="suggestions" placeholder="Singer or band" autocomplete="off"
+                 autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done">
+          <button class="clear-btn" id="clear-btn" type="button" aria-label="Clear" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 7.5l9 9M16.5 7.5l-9 9"/></svg>
+          </button>
+        </div>
+        <div class="actions">
+          <button class="btn secondary" id="skip-btn" type="button">Skip</button>
+          <button class="btn primary" id="submit-btn" type="submit" disabled>Guess</button>
+        </div>
+      </form>
+
+      <section class="result" id="result" hidden aria-live="polite"></section>
+    </div>
+  </main>
+
+  <dialog class="modal" id="help-dialog" aria-labelledby="help-title">
+    <div class="modal-head">
+      <h2 id="help-title">How to play</h2>
+      <form method="dialog"><button class="icon-btn" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 7.5l9 9M16.5 7.5l-9 9"/></svg></button></form>
+    </div>
+    <canvas class="help-wave" id="help-wave" aria-hidden="true"></canvas>
+    <ul class="help-list">
+      <li><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3.5" width="6" height="10.5" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v3.5"/></svg>Five seconds of a voice</li>
+      <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>Guess, or skip for another clip</li>
+      <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18l5-5 3.5 3.5L19 11M15 11h4v4"/></svg>Deep cut first, biggest hit last</li>
+      <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 4.5 4.5"/></svg>Singers or bands</li>
+      <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span>New voice at <span id="reset-time">00:00 UTC</span></span></li>
+    </ul>
+    <form method="dialog"><button class="btn primary">Listen</button></form>
+  </dialog>
+
+  <dialog class="modal" id="stats-dialog" aria-labelledby="stats-title">
+    <div class="modal-head">
+      <h2 id="stats-title">Statistics</h2>
+      <form method="dialog"><button class="icon-btn" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 7.5l9 9M16.5 7.5l-9 9"/></svg></button></form>
+    </div>
+    <div id="stats-body"></div>
+  </dialog>
+
+  <dialog class="modal" id="account-dialog" aria-labelledby="account-title">
+    <div class="modal-head">
+      <h2 id="account-title">Account</h2>
+      <form method="dialog"><button class="icon-btn" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 7.5l9 9M16.5 7.5l-9 9"/></svg></button></form>
+    </div>
+    <div id="account-body"></div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

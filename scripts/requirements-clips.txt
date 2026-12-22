@@ -1,0 +1,8 @@
+# Tools for scripts/make_clips.py. Install into a venv OUTSIDE OneDrive (see README "Making clips"):
+#   python -m venv %LOCALAPPDATA%\vocle\venv
+#   %LOCALAPPDATA%\vocle\venv\Scripts\python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+#   %LOCALAPPDATA%\vocle\venv\Scripts\python -m pip install -r scripts/requirements-clips.txt
+audio-separator[cpu]>=0.49
+yt-dlp[default]
+# onnxruntime 1.32 crashed on import on this machine (Anaconda's old msvcp140.dll); 1.22.1 works.
+onnxruntime==1.22.1

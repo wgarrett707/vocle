@@ -1,0 +1,14 @@
+__pycache__/
+.kworb-cache/
+.DS_Store
+content/work/
+
+# Puzzle sources: they name every answer in plain text and the repo is public.
+# Only the built, scrambled copies in public/ are committed (see README "Hosting").
+content/puzzles.json
+content/clips/
+content/photos/
+
+# The clip editor stays local (see scripts/editor/README.md)
+scripts/editor.py
+scripts/editor/

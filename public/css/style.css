@@ -1,0 +1,443 @@
+/* ==========================================================================
+   Near-black surfaces, hairlines, glowing dot fields for the visuals, and one
+   typeface for all text: Rag by Dennis Grauel (SIL Open Font License, see
+   fonts/Rag-LICENSE.txt). Text sizes come from --t1/--t2/--t3.
+   ========================================================================== */
+
+@font-face {
+  font-family: "Rag";
+  src: url("../fonts/Rag-Regular.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face { /* the title only (SIL Open Font License, see fonts/BrunoAce-LICENSE.txt) */
+  font-family: "Bruno Ace";
+  src: url("../fonts/BrunoAce-Regular.ttf") format("truetype");
+  font-display: swap;
+}
+@font-face {
+  font-family: "Rag";
+  src: url("../fonts/Rag-Italic.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+}
+
+:root {
+  --bg: #1c1c1c;
+  --card: #262626;
+  --raised: #2c2c2e;
+  --hair: rgba(255, 255, 255, .07);
+  --hair-strong: rgba(255, 255, 255, .12);
+  --pill: #333;
+
+  --text: #f2f2f2;
+  --grey: #8a8a8a;
+  --dim: #5a5a5a;
+  --off: #ededed;
+
+  --blue: #3b82f6;
+  --green: #22c55e;
+  --red: #ef4444;
+  --clip: #22c55e; /* the selected clip's fixed colour, set from config.js CLIP_COLORS */
+
+  --font: "Rag", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --t1: 15px;
+  --t2: 22px;
+  --t3: 34px;
+  --spring: cubic-bezier(.22, 1.2, .36, 1);
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; background: var(--bg); overflow-x: clip; }
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  color: var(--text);
+  font: 400 var(--t1) / 1.6 var(--font);
+  font-synthesis: none; /* never fake bold or italic */
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+h1, h2, strong, b, th { font-weight: 400; }
+em, i { font-style: normal; }
+
+
+button { font: inherit; color: inherit; cursor: pointer; }
+button:disabled { cursor: default; }
+:focus-visible { outline: 1px solid rgba(255, 255, 255, .5); outline-offset: 3px; }
+svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+svg .fill { fill: currentColor; }
+canvas { display: block; }
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--hair);
+  border-radius: 16px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .04);
+}
+
+/* crossfading text: children stack in one grid cell */
+.swap { display: inline-grid; }
+.swap > span { grid-area: 1 / 1; transition: opacity .35s var(--ease); }
+.swap > .in { animation: fade-in .35s var(--ease); }
+.swap > .out { opacity: 0; }
+@keyframes fade-in { from { opacity: 0; } }
+
+/* ---------- header ---------- */
+
+.topbar {
+  position: sticky; top: 0; z-index: 10;
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
+  --gutter: max(20px, calc((100% - 480px) / 2 + 20px));
+  padding: calc(14px + env(safe-area-inset-top)) var(--gutter) 14px;
+  background: rgba(28, 28, 28, .85);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--hair);
+}
+.top-side { display: flex; align-items: center; gap: 8px; }
+.top-side.end { justify-content: flex-end; }
+.brand { display: flex; align-items: center; }
+.title { margin: 0; font: 400 22px / 1 "Bruno Ace", var(--font); text-transform: uppercase; color: var(--text); }
+.title a { color: inherit; text-decoration: none; user-select: none; -webkit-user-select: none; -webkit-user-drag: none; }
+.title a:focus-visible { outline-offset: 4px; border-radius: 4px; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.icon-btn {
+  width: 34px; height: 34px; display: grid; place-items: center; flex: none;
+  border: 1px solid var(--hair); border-radius: 50%;
+  background: #333; color: #cfcfcf;
+  transition: background .2s, color .2s;
+}
+.icon-btn:hover { background: #3b3b3b; color: var(--text); }
+.icon-btn svg { width: 17px; height: 17px; }
+
+/* ---------- layout ---------- */
+
+.page {
+  max-width: 480px; margin: 0 auto;
+  padding: 20px 20px calc(40px + env(safe-area-inset-bottom));
+  display: grid; gap: 16px;
+}
+#game { display: grid; gap: 16px; }
+.message { padding: 32px 28px; text-align: center; }
+.message h2 { margin: 0 0 11px; font-size: var(--t3); line-height: var(--t3); }
+.message p { margin: 0; color: var(--grey); overflow-wrap: anywhere; }
+
+/* ---------- clip rows ----------
+   A column of five rows, one per clip. .current: the clip being guessed, waveform in its
+   colour. .open: the tall row (the clip tapped last, else the current one). .past: already guessed, short and grey, the guess written over the waveform.
+   .empty: not reached yet. .done (game over): every clip, in colour, with its song title.
+   Heights animate, so a missed clip shrinks while the next one grows into place. */
+
+body.playing .page { padding-bottom: calc(170px + env(safe-area-inset-bottom)); } /* room for the dock */
+
+.rows { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.row {
+  position: relative; height: 46px; overflow: hidden;
+  background: var(--card);
+  border: 1px solid var(--hair); border-radius: 14px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .04);
+  transition: height .55s var(--ease), background .45s var(--ease), border-color .45s var(--ease), box-shadow .45s var(--ease);
+}
+.row.current { border-color: color-mix(in srgb, var(--c) 40%, transparent); }
+.row.open { height: 120px; }
+.row.empty { background: transparent; border-style: dashed; border-color: var(--hair-strong); box-shadow: none; }
+.row.done { height: 60px; }
+.row.invite { animation: invite 2s ease-in-out infinite; }
+@keyframes invite { 50% { border-color: color-mix(in srgb, var(--c) 85%, transparent); } } /* not heard yet: the outline breathes */
+
+/* the whole row is one button: tap to play/stop that clip */
+.row-btn {
+  position: absolute; inset: 0; width: 100%; padding: 0; border: 0; background: none;
+  text-align: left; color: inherit;
+  display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; /* buttons centre content otherwise */
+}
+.row-btn:disabled { cursor: default; }
+.row-btn:focus-visible { outline-offset: -3px; border-radius: 14px; }
+
+.row-head {
+  position: relative; z-index: 1;
+  height: 44px; padding: 0 16px;
+  display: flex; align-items: center; gap: 12px;
+}
+/* no labels on the clips: only a guess (or "Skipped") is written in a row, and the song titles at the end */
+.row-num, .row-time, .row-play { display: none !important; }
+.row-num { flex: none; display: inline-flex; align-items: center; gap: 8px; color: var(--grey); }
+.row-num::before {
+  content: ""; width: 6px; height: 6px; background: var(--c); opacity: .35;
+  transition: background .45s var(--ease), opacity .45s var(--ease), box-shadow .45s var(--ease);
+}
+.row-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--grey); transition: color .45s var(--ease); }
+.row-side { flex: none; max-width: 45%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--grey); }
+.row-time { flex: none; display: none; color: var(--dim); }
+.row-play { flex: none; display: none; width: 14px; height: 14px; color: var(--text); }
+.row-play svg { width: 14px; height: 14px; fill: currentColor; stroke: none; }
+.row-play .icon-stop, .row.playing .row-play .icon-play { display: none; }
+.row.playing .row-play .icon-stop { display: block; }
+
+/* the waveform: under the header line when tall, behind the text when short */
+.row-wave {
+  position: absolute; left: 16px; right: 16px; top: 7px; bottom: 7px; opacity: .55;
+  transition: top .55s var(--ease), bottom .55s var(--ease), opacity .45s var(--ease);
+  pointer-events: none;
+}
+.row.current .row-wave { opacity: 1; }
+.row.current.open .row-wave { top: 16px; bottom: 16px; }
+.row.past.open .row-wave { top: 44px; bottom: 16px; opacity: 1; } /* the guess sits above it */
+.row.done .row-wave { top: 10px; bottom: 10px; opacity: 1; }
+.row.empty .row-wave { opacity: 0; }
+.row-wave canvas { display: block; width: 100%; height: 100%; } /* a canvas won't stretch between top and bottom itself */
+
+.row.current .row-num { color: var(--text); }
+
+.row.current .row-text { color: var(--grey); }
+.row.current .row-time, .row.playing .row-time { display: block; }
+.row.current .row-play, .row.playing .row-play, .row.past .row-btn:hover .row-play, .row.done .row-btn:hover .row-play { display: block; }
+
+.row.past .row-text { color: #e4e4e4; text-shadow: 0 0 6px #000, 0 0 2px #000; }
+.row.past .row-num::before { background: var(--dim); opacity: 1; }
+
+.row.past.skip .row-text { color: var(--grey); }
+
+.row.past.correct .row-text { color: var(--green); }
+.row.past.correct { border-color: rgba(34, 197, 94, .4); }
+.row.empty .row-num { color: #3a3a3a; }
+
+.row.done.correct { border-color: rgba(34, 197, 94, .35); }
+
+/* results screen: each clip, then "Song - Artist", then the guess */
+.row-item { display: grid; gap: 8px; min-width: 0; }
+.row-caption { display: none; padding: 0 4px; }
+.row.done + .row-caption { display: block; }
+.row-title { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+.row-guess { margin: 0; color: var(--grey); font-style: italic; }
+.row-guess:empty { display: none; }
+.result .rows { gap: 18px; }
+
+/* ---------- guess box, docked at the bottom of the screen ---------- */
+
+.guess.dock {
+  position: fixed; left: 0; right: 0; z-index: 20;
+  bottom: var(--kb, 0px);
+  display: grid; gap: 10px;
+  padding: 26px 20px calc(16px + env(safe-area-inset-bottom));
+  background: linear-gradient(to top, var(--bg) 62%, rgba(28, 28, 28, 0));
+}
+.guess.dock > * { width: 100%; max-width: 440px; margin: 0 auto; }
+.combo { position: relative; }
+.combo input {
+  width: 100%; height: 56px; padding: 0 50px 0 48px;
+  font: 400 var(--t2) / var(--t2) var(--font); /* >=16px stops iOS zooming on focus */
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid color-mix(in srgb, var(--clip) 45%, transparent); border-radius: 16px; outline: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .04);
+  transition: border-color .3s var(--ease), background .3s var(--ease), box-shadow .3s var(--ease), color .2s;
+}
+.combo input::placeholder { color: var(--dim); }
+.combo input:focus { border-color: color-mix(in srgb, var(--clip) 75%, transparent); background: #2a2a2a; }
+.search-icon { position: absolute; left: 17px; top: 19px; width: 18px; height: 18px; color: var(--dim); pointer-events: none; }
+.combo:focus-within .search-icon { color: var(--grey); }
+.clear-btn {
+  position: absolute; right: 12px; top: 13px; width: 30px; height: 30px;
+  display: grid; place-items: center;
+  border: 1px solid var(--hair); border-radius: 50%; background: #333; color: var(--grey);
+}
+.clear-btn:hover { color: var(--text); }
+.clear-btn svg { width: 14px; height: 14px; }
+
+/* opens upward, over the clips */
+.suggestions {
+  position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); z-index: 5;
+  margin: 0; padding: 6px; list-style: none;
+  max-height: min(340px, calc(var(--vvh, 100vh) - 220px)); overflow-y: auto; overscroll-behavior: contain;
+  background: var(--raised);
+  border: 1px solid var(--hair-strong); border-radius: 14px;
+  box-shadow: 0 -16px 40px -12px rgba(0, 0, 0, .8);
+  scrollbar-width: thin; scrollbar-color: #333 transparent;
+  animation: rise .3s var(--ease);
+}
+.option { display: flex; align-items: baseline; gap: 10px; padding: 8px 12px; border-radius: 999px; cursor: pointer; }
+.option.active { background: var(--pill); }
+.option-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.option-bands { color: var(--grey); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.no-results { padding: 12px; text-align: center; color: var(--grey); }
+
+.actions { display: flex; justify-content: space-between; gap: 8px; }
+.gone { opacity: 0 !important; pointer-events: none; }
+
+/* ---------- buttons ---------- */
+
+.btn {
+  height: 36px; padding: 0 18px;
+  border: 1px solid transparent; border-radius: 999px;
+  font: 400 var(--t1) / var(--t1) var(--font);
+  transition: transform .3s var(--spring), background .2s, color .2s, border-color .2s;
+}
+.btn:not(:disabled):active { transform: scale(.96); }
+.btn.secondary { background: transparent; border-color: var(--hair-strong); color: #d8d8d8; }
+.btn.secondary:hover { background: rgba(255, 255, 255, .04); }
+.btn.primary { background: var(--off); color: #0a0a0a; }
+.btn.primary:hover:not(:disabled) { background: #fafafa; }
+.btn.primary:disabled { background: var(--pill); color: var(--dim); }
+
+/* ---------- result ---------- */
+
+.result { display: grid; gap: 16px; margin-top: 6px; animation: rise .5s var(--ease); }
+.answer { padding: 0 0 6px; text-align: center; }
+.answer-sub { margin: 14px 0 0; color: var(--grey); }
+.photo-credit { margin: 2px 0 0; color: var(--dim); font-size: 12px; }
+.photo-credit a { color: inherit; }
+
+/* the answer as a trading card: a grey card as wide as the clips, holding a 3:4 black and
+   white photo and the name underneath, with a sheen that follows the pointer */
+.tcard {
+  --rx: 0deg; --ry: 0deg; --sx: 30%; --sy: 20%;
+  position: relative; width: 100%; margin: 0; padding: 12px 12px 0;
+  border-radius: 18px; border: 1px solid rgba(255, 255, 255, .12);
+  background: linear-gradient(150deg, #3a3a3a 0%, #2b2b2b 45%, #343434 100%);
+  box-shadow: 0 22px 44px -20px rgba(0, 0, 0, .8), inset 0 1px 0 rgba(255, 255, 255, .1);
+  transform: perspective(1200px) rotateX(var(--rx)) rotateY(var(--ry));
+  transition: transform .35s var(--ease);
+  animation: tcard-in .7s var(--ease) backwards;
+}
+.tcard:hover { transition-duration: .08s; }
+@keyframes tcard-in { from { opacity: 0; transform: perspective(1200px) rotateY(-10deg) translateY(10px); } }
+.tcard-photo {
+  position: relative; width: 100%; aspect-ratio: 3 / 4; overflow: hidden;
+  border-radius: 10px; background: #111; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06);
+}
+.tcard-photo img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; filter: grayscale(1); }
+.tcard-blank { display: grid; place-items: center; height: 100%; font: 400 64px / 1 "Bruno Ace", var(--font); color: #555; }
+.tcard-name { padding: 14px 4px 16px; text-align: left; }
+.tcard-name h2 { margin: 0; font-size: var(--t2); line-height: 1.2; color: var(--text); text-wrap: balance; }
+/* the shine: a soft diagonal band of light, moved by the pointer */
+.tcard-shine {
+  position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background:
+    radial-gradient(circle at var(--sx) var(--sy), rgba(255, 255, 255, .22), rgba(255, 255, 255, 0) 45%),
+    linear-gradient(115deg, rgba(255, 255, 255, 0) 35%, rgba(255, 255, 255, .18) 47%, rgba(255, 255, 255, 0) 58%);
+  background-size: 100% 100%, 250% 250%;
+  background-position: 0 0, var(--sx) var(--sy);
+  mix-blend-mode: soft-light;
+  animation: tcard-sheen 1.6s .3s var(--ease) backwards;
+}
+@keyframes tcard-sheen { from { background-position: 0 0, 120% 120%; } }
+@media (prefers-reduced-motion: reduce) { .tcard, .tcard-shine { animation: none; } }
+
+.share-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 20px 18px 24px; }
+.tiles { display: flex; gap: 6px; }
+.tile { width: 22px; height: 22px; border-radius: 4px; background: transparent; box-shadow: inset 0 0 0 1.5px var(--hair-strong); }
+.tile.correct { background: var(--green); box-shadow: none; }
+.tile.wrong { background: var(--red); box-shadow: none; }
+.tile.skip { background: #4a4a4a; box-shadow: none; }
+
+.next { padding: 22px 24px; display: flex; align-items: baseline; justify-content: space-between; }
+.next .label { color: var(--grey); }
+.countdown { font-size: var(--t3); line-height: var(--t3); }
+.countdown .slot { width: 1ch; justify-items: center; }
+.countdown .colon { display: inline-block; width: 1ch; text-align: center; color: var(--dim); }
+.next-note { margin: 0; text-align: center; color: var(--grey); }
+
+/* TEMPORARY reset button (config SHOW_RESET_BUTTON) */
+.btn.dev-reset { height: 34px; padding: 0 12px; background: transparent; color: var(--grey); border: 1px dashed var(--hair-strong); }
+
+/* ---------- modals ---------- */
+
+.modal {
+  width: min(92vw, 400px); max-height: 88dvh;
+  padding: 24px 28px 28px;
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--hair-strong); border-radius: 20px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .04), 0 30px 80px -20px rgba(0, 0, 0, .9);
+}
+.modal[open] { animation: rise .45s var(--spring); }
+@keyframes rise { from { opacity: 0; transform: translateY(10px) scale(.98); } }
+.modal::backdrop { background: rgba(0, 0, 0, .72); }
+.modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; }
+.modal-head form { margin: 0; }
+.modal h2 { margin: 0; font-size: var(--t2); line-height: var(--t2); }
+
+.help-wave { width: 100%; height: 56px; margin-bottom: 22px; }
+.help-list { margin: 0 0 26px; padding: 0; list-style: none; display: grid; gap: 14px; }
+.help-list li { display: flex; gap: 14px; align-items: center; color: #d8d8d8; }
+.help-list svg { flex: none; width: 18px; height: 18px; color: var(--grey); }
+#help-dialog form:last-child { display: flex; justify-content: flex-end; margin: 0; }
+
+.stat-grid { display: grid; grid-template-columns: repeat(4, 1fr); margin-bottom: 28px; }
+.stat-value { font-size: var(--t3); line-height: var(--t3); }
+.stat-label { margin-top: 6px; color: var(--grey); }
+.dist { display: grid; gap: 8px; }
+.dist-row { display: grid; grid-template-columns: 14px 1fr 24px; align-items: center; gap: 12px; color: var(--grey); }
+.dist-row .count { text-align: right; }
+.bar { width: 100%; height: 13px; }
+.bar.today {
+  background: color-mix(in srgb, var(--c) 10%, transparent); border-radius: 2px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--c) 50%, transparent), 0 0 14px color-mix(in srgb, var(--c) 30%, transparent);
+}
+.dist-row.today { color: var(--text); }
+.stats-share { display: flex; justify-content: flex-end; margin-top: 26px; }
+
+/* ---------- effects layer (fx.js) ---------- */
+
+
+/* ---------- account ---------- */
+
+.account-btn { position: relative; }
+.account-btn .initial { display: none; font-size: var(--t1); line-height: var(--t1); }
+.account-btn.signed-in .icon-person { display: none; }
+.account-btn.signed-in .initial { display: block; }
+.account-btn.signed-in { background: #f2f2f2; color: #0a0a0a; border-color: transparent; }
+/* sync state: a small square in the corner */
+.account-btn::after {
+  content: ""; position: absolute; right: -1px; top: -1px; width: 6px; height: 6px;
+  background: transparent; transition: background .3s var(--ease);
+}
+.account-btn.synced::after { background: var(--green); box-shadow: 0 0 6px var(--green); }
+.account-btn.syncing::after { background: var(--grey); animation: breathe 1s ease-in-out infinite; }
+.account-btn.error::after { background: var(--red); }
+
+.account-note { margin: 0 0 22px; color: #d8d8d8; }
+.account-status { margin: 0 0 22px; color: var(--grey); display: flex; align-items: center; gap: 10px; }
+.account-status::before { content: ""; width: 6px; height: 6px; background: var(--grey); flex: none; }
+.account-status.synced::before { background: var(--green); box-shadow: 0 0 6px var(--green); }
+.account-status.error::before { background: var(--red); }
+.account-name { margin: 0 0 6px; font-size: var(--t2); line-height: var(--t2); overflow-wrap: anywhere; }
+.account-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.btn.google { display: inline-flex; align-items: center; gap: 10px; }
+.btn.google svg { width: 16px; height: 16px; stroke: none; }
+.account-error { margin: 14px 0 0; color: var(--red); }
+
+.stats-account .btn { flex: none; white-space: nowrap; }
+.stats-account { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--hair); color: var(--grey); }
+
+/* ---------- toast ---------- */
+
+.toast {
+  position: fixed; left: 50%; top: calc(78px + env(safe-area-inset-top)); z-index: 50;
+  padding: 8px 16px;
+  color: var(--text);
+  background: var(--raised);
+  border: 1px solid var(--hair-strong); border-radius: 999px;
+  transform: translate(-50%, -8px); opacity: 0; pointer-events: none;
+  transition: opacity .35s var(--ease), transform .45s var(--spring);
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* ---------- small screens ---------- */
+
+@media (max-width: 380px) {
+  .page { padding-left: 14px; padding-right: 14px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
