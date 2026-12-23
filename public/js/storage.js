@@ -47,7 +47,8 @@ function setRemoved(date, on) {
 
 /**
  * A game: { attempts: [{ r: 'skip' | 'wrong' | 'correct', id?: artistId }],
- *           status: 'playing' | 'won' | 'lost', recorded: boolean }
+ *           status: 'playing' | 'won' | 'lost', recorded: boolean,
+ *           p: the puzzle it was played on (app.js puzzleTag) }
  */
 export function loadGame(date) {
   const game = read(KEYS.games, {})[date];
@@ -162,6 +163,9 @@ export function snapshot() {
 function further(a, b) {
   if (!a) return b;
   if (!b) return a;
+  // a game tagged with its puzzle beats an untagged one: the untagged one is from before
+  // tagging and may be for a puzzle that was since replaced (app.js discards those)
+  if (Boolean(a.p) !== Boolean(b.p)) return a.p ? a : b;
   const done = (g) => g.status !== 'playing';
   if (done(a) !== done(b)) return done(a) ? a : b;
   return (b.attempts?.length || 0) > (a.attempts?.length || 0) ? b : a;

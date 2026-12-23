@@ -151,6 +151,14 @@ async function main() {
   ctx.byId = new Map(ctx.artists.map((a) => [a.id, a]));
   ctx.index = new ArtistIndex(ctx.artists);
   ctx.game = store.loadGame(ctx.date);
+  // Each saved game is tagged with the puzzle it was played on. One saved against another
+  // puzzle (or before tagging, which started when the Dec 23 2026 puzzle was swapped after
+  // people had played it) is thrown away, result and all, so the player starts fresh.
+  if (!ctx.scratch && ctx.game.attempts.length && ctx.game.p !== puzzleTag()) {
+    if (ctx.game.recorded) store.unrecordResult(ctx.date);
+    store.clearGame(ctx.date); // also wipes it from the player's account on the next sync
+    ctx.game = store.loadGame(ctx.date);
+  }
   ctx.player = new ClipPlayer(CLIP_SECONDS, onPlayerUpdate, onClipEnd);
   $('game').hidden = false; // fields measure their canvas, so show it first
   buildRows();
@@ -166,6 +174,11 @@ async function main() {
     store.markHelpSeen();
     $('help-dialog').showModal();
   }
+}
+
+/** Identifies today's puzzle (a slice of its answer hash, which differs for every puzzle). */
+function puzzleTag() {
+  return ctx.puzzle.h.slice(0, 12);
 }
 
 /**
@@ -232,6 +245,7 @@ function submitAttempt(result, artistId) {
   ctx.fading = isOver(); // set before anything redraws the rows in their finished state
 
   if (!ctx.scratch) {
+    game.p = puzzleTag();
     if (isOver() && !game.recorded) {
       store.recordResult(ctx.date, game.status === 'won', game.attempts.length);
       game.recorded = true;
