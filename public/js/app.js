@@ -1,6 +1,6 @@
 import {
   GAME_NAME, MAX_ATTEMPTS, CLIP_SECONDS, MAX_SUGGESTIONS, RESET_LABEL,
-  ARTISTS_URL, PUZZLES_URL, ALLOW_DEBUG_PARAMS, CLIP_COLORS, SHOW_RESET_BUTTON,
+  ARTISTS_URL, PUZZLES_URL, DEBUG_PUZZLES_URL, ALLOW_DEBUG_PARAMS, CLIP_COLORS, SHOW_RESET_BUTTON,
 } from './config.js';
 import {
   currentPuzzleDate, nextResetTime, puzzleNumber, isCorrect, findAnswer, decryptTitles, decryptPhoto,
@@ -10,6 +10,14 @@ import { ClipPlayer } from './player.js';
 import * as store from './storage.js';
 import { SmoothWave } from './wave.js';
 import { accountsEnabled, initAccount, onAccount, signIn, signOut } from './account.js';
+import { sfx, unlock as unlockSound } from './sfx.js';
+import { lightning, flash, sparks, reducedMotion } from './fx.js';
+
+const FADE_OUT_MS = 500; // game over: the screen fades to black...
+const FADE_IN_MS = 400; // ...and back in on the result
+const SLAM_MS = 400; // the answer card's rise after a first-clip win (style.css times the rest from it)
+const FLIP_MS = 1400; // the card turning over after any other ending
+const NEXT_CLIP_DELAY = 450; // ms between a skip/wrong guess and the next clip starting
 
 const SQUARES = { correct: '🟩', wrong: '🟥', skip: '⬛', unused: '⬜' };
 
@@ -55,6 +63,7 @@ function swapText(slot, text) {
 const ctx = {
   date: null, // puzzle date being played (YYYY-MM-DD)
   isDebugDate: false,
+  scratch: false, // a debug singer's puzzle: played in memory only, never saved
   number: 0,
   puzzle: null, // { h, clips[], t }
   artists: [],
@@ -70,6 +79,9 @@ const ctx = {
   rows: [], // one per clip: { li, btn, text, side, time, wave }
   peaks: {}, // clip -> waveform levels (or 'loading')
   resultShown: false,
+  slam: false, // won on the first clip just now (not a finished game reopened): the card slams in
+  flip: false, // ended just now, but not on the first clip: the card turns over from its back
+  fading: false, // the game just ended and the screen is fading to black: the rows stay as they were
   countdownTimer: 0,
   heard: new Set(), // clips played this visit (an unheard current clip invites a tap)
   expanded: null, // the clip tapped last while guessing: its row is the tall one (null = the current clip)
@@ -99,7 +111,6 @@ async function main() {
   ctx.isDebugDate = Boolean(forcedDate && /^\d{4}-\d{2}-\d{2}$/.test(forcedDate));
   ctx.date = ctx.isDebugDate ? forcedDate : currentPuzzleDate();
   ctx.number = puzzleNumber(ctx.date);
-  if (ALLOW_DEBUG_PARAMS && params.has('reset')) store.clearGame(ctx.date);
 
   let puzzles;
   try {
@@ -111,6 +122,21 @@ async function main() {
     console.error(err);
     showMessage('Offline', 'Refresh to try again');
     return;
+  }
+
+  // Local only: debug puzzles for every finished singer (scripts/build_debug.py), picked
+  // from a menu in the corner. Their games are never saved, so nothing reaches the stats
+  // or an account.
+  if (ALLOW_DEBUG_PARAMS) {
+    const debug = await fetch(DEBUG_PUZZLES_URL, { cache: 'no-cache' })
+      .then((res) => (res.ok ? res.json() : null))
+      .catch(() => null);
+    if (debug?.puzzles) {
+      Object.assign(puzzles, debug.puzzles);
+      ctx.scratch = ctx.date in debug.puzzles;
+      addDebugPicker(debug.artists || []);
+    }
+    if (params.has('reset') && !ctx.scratch) store.clearGame(ctx.date);
   }
 
   ctx.puzzle = puzzles[ctx.date];
@@ -142,6 +168,24 @@ async function main() {
   }
 }
 
+/**
+ * Local only: a menu in the corner to play any finished singer's debug puzzle as if it were
+ * their day (or go back to the real puzzle for today).
+ */
+function addDebugPicker(list) {
+  if (!list.length) return;
+  const select = h('select', { class: 'debug-pick', 'aria-label': 'Debug: play a singer' },
+    h('option', { value: '', text: 'Debug: today\'s puzzle' }),
+    list.map((a) => h('option', { value: a.day, text: a.name })));
+  select.value = list.some((a) => a.day === ctx.date) ? ctx.date : '';
+  select.addEventListener('change', () => {
+    const url = new URL(location.href);
+    url.search = select.value ? `?date=${select.value}` : '';
+    location.href = url.href;
+  });
+  document.body.append(select);
+}
+
 function showMessage(title, detail) {
   const box = $('message');
   box.replaceChildren(h('h2', { text: title }), detail ? h('p', { text: detail }) : '');
@@ -171,21 +215,29 @@ function playClip(i) {
 }
 
 /**
- * Records a guess (or skip). No motion or sound: the clip's row turns grey with the guess
- * written in it, the next clip takes the next row and plays, and the box is cleared.
+ * Records a guess (or skip). The clip's row turns grey with the guess written in it, the next
+ * clip takes the next row and plays, and the box is cleared. A first-clip win slams the card in.
  */
 function submitAttempt(result, artistId) {
   if (isOver()) return;
   const game = ctx.game;
   game.attempts.push(artistId ? { r: result, id: artistId } : { r: result });
-  if (result === 'correct') game.status = 'won';
-  else if (game.attempts.length >= MAX_ATTEMPTS) game.status = 'lost';
-
-  if (isOver() && !game.recorded) {
-    store.recordResult(ctx.date, game.status === 'won', game.attempts.length);
-    game.recorded = true;
+  if (result === 'correct') {
+    game.status = 'won';
+    ctx.slam = game.attempts.length === 1;
+  } else if (game.attempts.length >= MAX_ATTEMPTS) {
+    game.status = 'lost';
   }
-  store.saveGame(ctx.date, game);
+  ctx.flip = isOver() && !ctx.slam; // every other ending played now: the card turns over
+  ctx.fading = isOver(); // set before anything redraws the rows in their finished state
+
+  if (!ctx.scratch) {
+    if (isOver() && !game.recorded) {
+      store.recordResult(ctx.date, game.status === 'won', game.attempts.length);
+      game.recorded = true;
+    }
+    store.saveGame(ctx.date, game);
+  }
   ctx.player.stop();
   ctx.expanded = null; // the next clip gets the tall row
   $('guess-input').blur();
@@ -193,13 +245,19 @@ function submitAttempt(result, artistId) {
   preloadClips();
 
   if (isOver()) {
+    // fade to black, swap in the result screen, and fade back in (a first-guess slam
+    // starts as it fades in, so the card lands just as the screen is clear)
     revealAnswer();
-    render();
+    fadeThroughBlack(() => {
+      ctx.fading = false;
+      render();
+    });
     return;
   }
-  // Called from the tap or key press, so the browser lets the next clip play.
+  // Called from the tap or key press, so the browser lets the next clip play. It starts a
+  // moment later, once the skip/wrong sound has played.
   const next = currentClip();
-  ctx.player.play(clipUrl(next), next);
+  ctx.player.playAfter(clipUrl(next), next, NEXT_CLIP_DELAY);
   ctx.heard.add(next);
   renderRows();
 }
@@ -208,7 +266,10 @@ function onSubmit(event) {
   event.preventDefault();
   if (isOver() || !ctx.chosenArtist) return;
   const id = ctx.chosenArtist.id;
-  submitAttempt(isCorrect(ctx.puzzle, ctx.date, id) ? 'correct' : 'wrong', id);
+  const right = isCorrect(ctx.puzzle, ctx.date, id);
+  if (!right) sfx.wrong();
+  else if (ctx.game.attempts.length > 0) sfx.correct(); // right on clips 2-5 (a first-clip win has only its thunder)
+  submitAttempt(right ? 'correct' : 'wrong', id);
 }
 
 // ---------------------------------------------------------------------------
@@ -221,6 +282,70 @@ function onClipEnd() {
   if (isOver() || !finePointer.matches) return;
   if (document.activeElement instanceof HTMLInputElement || document.querySelector('dialog[open]')) return;
   $('guess-input').focus({ preventScroll: true });
+}
+
+/**
+ * After a win on the first clip: the answer card shoots up from the bottom of the screen, speeding up for 0.4 s,
+ * and stops dead in its place. On impact: lightning bolts, a white flash and the lightning sound.
+ */
+function slamCard() {
+  const result = $('result');
+  const card = result.querySelector('.tcard');
+  if (!card) return;
+  const impact = () => {
+    sfx.lightning();
+    flash();
+    lightning();
+    sparks(card.getBoundingClientRect());
+  };
+  if (reducedMotion.matches) { // no motion or flashes, just the sound
+    impact();
+    return;
+  }
+  result.classList.add('slam');
+  window.scrollTo(0, 0);
+  const from = Math.max(innerHeight - card.getBoundingClientRect().top, 0);
+  card.animate(
+    [{ transform: `translateY(${from}px)` }, { transform: 'translateY(0)' }],
+    { duration: SLAM_MS, easing: 'cubic-bezier(.32, 0, .67, 0)' }, // accelerating, no slow-down at the end
+  ).finished.then(impact, () => {});
+}
+
+/**
+ * After a loss or a win after the first clip: the card starts face down (a plain back), lower
+ * down, and turns over slowly to show the singer while rising into place.
+ */
+function flipCard() {
+  const card = $('result').querySelector('.tcard');
+  if (!card || reducedMotion.matches) return;
+  $('result').classList.add('flip');
+  const back = h('span', { class: 'tcard-back', 'aria-hidden': 'true' });
+  card.append(back);
+  card.classList.add('flipping'); // replaces the usual entrance (kept on, or that would replay)
+  const timing = { duration: FLIP_MS, delay: 150, easing: 'cubic-bezier(.45, 0, .55, 1)', fill: 'backwards' }; // symmetric: edge-on at half time
+  card.animate(
+    [
+      { transform: 'perspective(1200px) translateY(70px) rotateY(180deg)' },
+      { transform: 'perspective(1200px) translateY(0) rotateY(0deg)' },
+    ],
+    timing,
+  );
+  // the back shows until the card is edge-on, then the front
+  back.animate([{ opacity: 1 }, { opacity: 1, offset: 0.5 }, { opacity: 0, offset: 0.5 }, { opacity: 0 }], { ...timing, fill: 'both' })
+    .finished.then(() => back.remove(), () => {});
+}
+
+/** Fades the screen to black, calls swap() while it's black, fades back in, then calls after(). */
+function fadeThroughBlack(swap, after = null) {
+  const veil = h('div', { class: 'veil', 'aria-hidden': 'true' });
+  document.body.append(veil);
+  veil.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE_OUT_MS, easing: 'ease-in', fill: 'forwards' })
+    .finished.then(() => {
+      swap();
+      return veil.animate([{ opacity: 1 }, { opacity: 0 }], { duration: FADE_IN_MS, easing: 'ease-out', fill: 'forwards' }).finished;
+    })
+    .then(() => after?.(), () => {})
+    .finally(() => veil.remove());
 }
 
 function revealAnswer() {
@@ -319,6 +444,7 @@ function choose(artist) {
   const input = $('guess-input');
   input.value = artist.name;
   input.classList.add('chosen');
+  sfx.select();
   renderSuggestions(false);
   if (!finePointer.matches) input.blur(); // drop the mobile keyboard so Guess is visible
   updateFormButtons();
@@ -365,7 +491,10 @@ function render() {
   renderRows();
   if (over && !ctx.resultShown) {
     ctx.resultShown = true;
+    window.scrollTo(0, 0);
     renderResult();
+    if (ctx.slam) slamCard();
+    else if (ctx.flip) flipCard();
   }
   if (!over) updateFormButtons();
 }
@@ -409,7 +538,7 @@ const nameOf = (attempt) => (attempt.r === 'skip' ? 'Skipped' : ctx.byId.get(att
 
 /** Puts each row in its state: current / past / empty while playing, done at the end. */
 function renderRows() {
-  if (!ctx.rows.length) return;
+  if (!ctx.rows.length || ctx.fading) return;
   const { attempts } = ctx.game;
   const done = isOver();
   const shown = attempts.length;
@@ -472,33 +601,17 @@ function updateFormButtons() {
 }
 
 /**
- * The answer as a trading card: a grey card holding a 3:4 black and white photo and the
- * name, with a sheen that follows the pointer while the card tilts a little.
+ * The answer as a card: a flat grey card holding a 3:4 black and white photo, with the name
+ * under it and the photo credit (if any) on the right.
  */
-function artistCard(name, photo) {
+function artistCard(name, photo, credit = null) {
   const initials = name.split(/\s+/).map((w) => w[0]).join('').slice(0, 3);
-  const card = h('figure', { class: 'tcard' },
+  return h('figure', { class: 'tcard' },
     h('div', { class: 'tcard-photo' },
       photo?.src
         ? h('img', { src: photo.src, alt: name, decoding: 'async' })
         : h('span', { class: 'tcard-blank', 'aria-hidden': 'true', text: initials })),
-    h('figcaption', { class: 'tcard-name' }, h('h2', { text: name })),
-    h('span', { class: 'tcard-shine', 'aria-hidden': 'true' }));
-  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    card.addEventListener('pointermove', (e) => {
-      const r = card.getBoundingClientRect();
-      const x = (e.clientX - r.left) / r.width;
-      const y = (e.clientY - r.top) / r.height;
-      card.style.setProperty('--rx', `${(0.5 - y) * 6}deg`);
-      card.style.setProperty('--ry', `${(x - 0.5) * 6}deg`);
-      card.style.setProperty('--sx', `${x * 100}%`);
-      card.style.setProperty('--sy', `${y * 100}%`);
-    });
-    card.addEventListener('pointerleave', () => {
-      ['--rx', '--ry', '--sx', '--sy'].forEach((v) => card.style.removeProperty(v));
-    });
-  }
-  return card;
+    h('figcaption', { class: 'tcard-name' }, h('h2', { text: name }), credit));
 }
 
 function renderResult() {
@@ -509,27 +622,64 @@ function renderResult() {
   const tiles = h('div', { class: 'tiles', role: 'img', 'aria-label': shareText().split('\n')[1] },
     results.map((r) => h('span', { class: `tile ${r}` })));
   const sub = answer?.bands?.join(', ') || ''; // their bands, if any
+  const used = attempts.length;
+  const headline = ctx.game.status !== 'won' ? 'Not this time...'
+    : ['First guess!', 'Got it in two!', 'Got it in three!'][used - 1] || 'You got it!';
+
+  // Two screens. The first: the card dead centre in the window below the header, the headline
+  // centred between the header and the card, and an arrow at the bottom, which leads down to
+  // the second: the clips, Share and the countdown.
+  const toClips = h('button', {
+    type: 'button', class: 'to-results', 'aria-label': 'Clips and results',
+    onclick: () => {
+      const top = $('result-more').getBoundingClientRect().top + scrollY - document.querySelector('.topbar').offsetHeight - 14;
+      window.scrollTo({ top, behavior: reducedMotion.matches ? 'auto' : 'smooth' });
+    },
+  });
+  toClips.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 9.5l5.5 5.5 5.5-5.5"/></svg>';
 
   $('result').replaceChildren(
     h('div', { class: 'answer' },
-      artistCard(answer?.name || 'Unknown', ctx.photo),
-      sub && h('p', { class: 'answer-sub', text: sub }),
-      ctx.photo?.author && h('p', { class: 'photo-credit' },
-        'Photo: ',
-        h('a', { href: ctx.photo.page, target: '_blank', rel: 'noopener', text: ctx.photo.author }),
-        ctx.photo.license ? ` · ${ctx.photo.license}` : '')),
-    $('rows'), // the five clips move under the answer
-    h('div', { class: 'share-row card' },
-      tiles,
-      h('button', { type: 'button', class: 'btn primary', text: 'Share', onclick: share })),
-    ctx.isDebugDate
-      ? h('p', { class: 'next-note', text: 'Test date' })
-      : h('div', { class: 'next card' },
-        h('span', { class: 'label', text: 'Next voice' }),
-        h('span', { class: 'countdown', id: 'countdown', role: 'timer' })),
+      h('div', { class: 'answer-top' }, h('p', { class: 'answer-head', text: headline })),
+      artistCard(answer?.name || 'Unknown', ctx.photo,
+        ctx.photo?.author && h('p', { class: 'photo-credit' },
+          'Photo: ',
+          h('a', { href: ctx.photo.page, target: '_blank', rel: 'noopener', text: ctx.photo.author }),
+          ctx.photo.license ? ` · ${ctx.photo.license}` : '')),
+      h('div', { class: 'answer-bottom' },
+        h('div', { class: 'answer-notes' }, sub && h('p', { class: 'answer-sub', text: sub })),
+        toClips)),
+    h('div', { class: 'result-more', id: 'result-more' },
+      $('rows'), // the five clips move under the answer
+      h('div', { class: 'share-row card' },
+        tiles,
+        h('button', { type: 'button', class: 'btn primary', text: 'Share', onclick: share })),
+      ctx.isDebugDate
+        ? h('p', { class: 'next-note', text: 'Test date' })
+        : h('div', { class: 'next card' },
+          h('span', { class: 'label', text: 'Next voice' }),
+          h('span', { class: 'countdown', id: 'countdown', role: 'timer' }))),
   );
   startCountdown();
+  fitAnswer();
 }
+
+/**
+ * Sizes the two result screens to the window (style.css uses --answer-top and --header-h
+ * with 100svh, which doesn't change as a phone's address bar slides away).
+ */
+function fitAnswer() {
+  const result = $('result');
+  if (!result.querySelector('.answer')) return;
+  // where the answer would start on the page: the top of the result, which it opens (its
+  // own position is shifted by the margin set from this). Offsets ignore transforms.
+  let top = 0;
+  for (let el = result; el; el = el.offsetParent) top += el.offsetTop;
+  const root = document.documentElement.style;
+  root.setProperty('--answer-top', `${top}px`);
+  root.setProperty('--header-h', `${document.querySelector('.topbar').offsetHeight}px`);
+}
+addEventListener('resize', fitAnswer);
 
 function startCountdown() {
   clearTimeout(ctx.countdownTimer);
@@ -631,8 +781,10 @@ function wireReset() {
     }
     clearTimeout(armed);
     ctx.player.stop();
-    store.unrecordResult(ctx.date);
-    store.clearGame(ctx.date);
+    if (!ctx.scratch) {
+      store.unrecordResult(ctx.date);
+      store.clearGame(ctx.date);
+    }
     const url = new URL(location.href);
     url.searchParams.delete('reset');
     location.replace(url); // fresh start: clip 1, no guesses
@@ -735,7 +887,15 @@ function wireGame() {
     input.focus();
   });
   $('guess-form').addEventListener('submit', onSubmit);
-  $('skip-btn').addEventListener('click', () => { if (!isOver()) submitAttempt('skip'); });
+  $('skip-btn').addEventListener('click', () => {
+    if (isOver()) return;
+    sfx.skip();
+    submitAttempt('skip');
+  });
+
+  // Sounds may only start after a tap or key press: set up audio on the first one.
+  document.addEventListener('pointerdown', unlockSound, { capture: true });
+  document.addEventListener('keydown', unlockSound, { capture: true });
 
   // Spacebar toggles playback when not typing.
   document.addEventListener('keydown', (e) => {

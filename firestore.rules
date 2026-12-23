@@ -1,16 +1,68 @@
-// Cloud Firestore security rules for Vocle accounts.
-// Paste into Firebase console > Firestore Database > Rules, then Publish.
-// Each signed-in player can read and write only their own document, users/{their uid},
-// and only these fields: games (recent days), results (one small entry per day), updated.
+// Cloud Firestore security rules for Vocle accounts (deploy: README, "Accounts").
 rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: users
+// Document ID: the player's Firebase Auth uid (the only link to the player; no uid field)
+// Fields (all required, no others; written whole by account.js in a transaction):
+//   - games:   map (<= 60 entries) - recent days, "YYYY-MM-DD" -> { attempts, status, recorded }
+//              (the app keeps the last 30)
+//   - results: map (<= 4000 entries) - every finished day, "YYYY-MM-DD" -> { w: 0|1, n: clips }
+//   - updated: timestamp - set with serverTimestamp(), so it must equal request.time
+// No names, emails or other personal data are stored.
+//
+// Map values can't be checked entry by entry in rules (no loops over arbitrary keys); the
+// entry counts are capped, and Firestore's 1 MiB document limit bounds the rest. A player can
+// only ever affect their own document.
+//
+// Access: a signed-in player reads, writes and deletes their own document, and nothing else.
+// The app never lists the collection.
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /users/{uid} {
-      allow read, delete: if request.auth != null && request.auth.uid == uid;
-      allow create, update: if request.auth != null && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['games', 'results', 'updated'])
-        && request.resource.data.games is map
-        && request.resource.data.results is map;
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    function isAuthenticated() {
+      return request.auth != null;
     }
+
+    // The document id is the owner's uid, so ownership can't be reassigned by a write.
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // ===============================================================
+    // Domain Validators (used by both create and update)
+    // ===============================================================
+    function isValidPlayerDoc(data) {
+      return hasOnlyAllowedFields(['games', 'results', 'updated'])
+        && hasRequiredFields(['games', 'results', 'updated'])
+        && data.games is map && data.games.size() <= 60
+        && data.results is map && data.results.size() <= 4000
+        && data.updated is timestamp && data.updated == request.time;
+    }
+
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidPlayerDoc(request.resource.data);
+      allow update: if isOwner(userId) && isValidPlayerDoc(request.resource.data);
+      allow delete: if isOwner(userId);
+    }
+
+    // Everything else: denied (rules are deny-by-default).
   }
 }

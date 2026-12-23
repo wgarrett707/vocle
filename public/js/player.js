@@ -2,9 +2,10 @@
 //
 // Clips are downloaded ahead of time (fetch -> Blob -> object URL) so playback
 // starts instantly. Playback itself uses one HTMLAudioElement, and play() is
-// always called synchronously from a tap handler, which iOS requires. (An
-// <audio> element also plays with the iPhone's silent switch on; Web Audio
-// does not.)
+// always called synchronously from a tap handler, which iOS requires. Once that
+// element has played from a tap, iOS lets it play again later too, which
+// playAfter() relies on. (An <audio> element also plays with the iPhone's silent
+// switch on; Web Audio does not.)
 
 export class ClipPlayer {
   constructor(maxSeconds, onUpdate, onEnd = null) {
@@ -21,6 +22,8 @@ export class ClipPlayer {
     this.src = null;
     this.key = null; // which clip is playing (null = stopped)
     this.raf = 0;
+    this.delay = 0; // a playAfter() waiting to start
+    this.unlocked = false; // has played from a tap, so it may start later without one
     this.tick = this.tick.bind(this);
     this.audio.addEventListener('ended', () => this.finish());
   }
@@ -82,6 +85,7 @@ export class ClipPlayer {
     }
     this.audio.currentTime = 0;
     this.key = key;
+    this.unlocked = true;
     const started = this.audio.play();
     if (started) {
       started.catch((err) => {
@@ -93,7 +97,21 @@ export class ClipPlayer {
     this.emit(0);
   }
 
+  /**
+   * Plays a clip after a short pause (so a sound effect can finish first). Call it from the
+   * tap: if the element has never played from one, it starts now instead, as iOS requires.
+   */
+  playAfter(url, key, ms) {
+    if (!this.unlocked) {
+      this.play(url, key);
+      return;
+    }
+    this.stop();
+    this.delay = setTimeout(() => this.play(url, key), ms);
+  }
+
   stop() {
+    clearTimeout(this.delay);
     cancelAnimationFrame(this.raf);
     if (this.key === null) return;
     this.audio.pause();

@@ -29,6 +29,7 @@ import json
 import re
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -114,6 +115,7 @@ def commons_info(file_name: str) -> dict:
     value = lambda k: plain(meta.get(k, {}).get("value", ""))  # noqa: E731
     return {
         "url": info.get("thumburl") or info["url"],
+        "original": info["url"],
         "file": file_name,
         "author": value("Artist") or value("Credit") or "Unknown",
         "license": value("LicenseShortName") or "see source",
@@ -144,7 +146,19 @@ def fetch(artist: dict, file_name: str | None, focus: tuple[float, float]) -> bo
             return False
         file_name = urllib.parse.unquote(url.rsplit("/", 1)[-1]).replace("_", " ")
     info = commons_info(file_name)
-    photo = make_card_photo(get(info.pop("url"), accept="image/*"), focus)
+    thumb, original = info.pop("url"), info.pop("original")
+    data = None
+    # a thumbnail Commons hasn't made yet can be refused (429): try other standard sizes, then the file
+    tries = [thumb] + [re.sub(r"/\d+px-", f"/{w}px-", thumb) for w in (1280, 500) if "px-" in thumb] + [original]
+    for i, url in enumerate(dict.fromkeys(tries)):
+        try:
+            data = get(url, accept="image/*")
+            break
+        except urllib.error.HTTPError as err:
+            if err.code != 429 or i == len(tries) - 1:
+                raise
+            time.sleep(5)
+    photo = make_card_photo(data, focus)
     PHOTOS.mkdir(parents=True, exist_ok=True)
     (PHOTOS / f"{artist['id']}.jpg").write_bytes(photo)
     credits = json.loads(CREDITS.read_text(encoding="utf-8")) if CREDITS.exists() else {}

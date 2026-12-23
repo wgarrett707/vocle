@@ -12,3 +12,6 @@ content/photos/
 # The clip editor stays local (see scripts/editor/README.md)
 scripts/editor.py
 scripts/editor/
+
+# Local debug puzzles for every finished singer (scripts/build_debug.py): names every answer
+public/debug/

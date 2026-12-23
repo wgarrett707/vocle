@@ -12,13 +12,21 @@ How the clips are chosen
   * Songs: the singer's Spotify catalog plus their bands' catalogs, with total streams from
     Kworb. Live/demo/remix/acoustic versions are dropped, other versions of the same song
     (remasters, edits) are merged, and songs they're only featured on are skipped.
-  * Clip 5 is the most-streamed song and clip 1 a deep cut (about the 40th most streamed, see
-    --deepest); clips 2-4 are spaced between them. They play in that order.
+  * Clip 5 is the most-streamed song. Clips 1-4 aim for fixed stream counts, so "obscure"
+    means the same for every artist however big they are: ~5M, ~15M, ~50M, ~150M streams
+    (--depth, in millions). Each takes the song closest to its target (on a log scale), so an
+    artist with a small catalog gets their deepest songs. --deepest N picks by rank instead.
+    --before YEAR skips songs released in or after YEAR (e.g. a band's songs with a later
+    singer); --chorus starts every clip at a chorus (for bands where someone else sings or
+    raps the verses).
+  * Only songs from the artist's prime are used: the years their biggest songs came out (weighted
+    by streams, plus a little slack), so no 2021 single for a band that peaked in 1999.
+    --era 1997-2005 sets it by hand; --era off turns it off. --ban TITLE: never pick that song.
   * Timing comes from synced lyrics (LRCLIB). Clip 5 starts at the chorus (the most repeated
     lyric line); clips 1-4 start at a verse line. The YouTube upload is matched to the lyrics by
     duration so the timestamps line up.
-  * Only a ~12 s window around that point goes through the RoFormer model, and the final 5 s is
-    the part of it with the most singing.
+  * The window is exactly the 5 s that will play, starting just before that lyric line. Check
+    and adjust the windows in the editor first; the RoFormer model then separates just those 5 s.
 
 Commands
   run ARTIST...        prepare + separate (this CPU) + finish
@@ -30,6 +38,10 @@ Commands
   unpack ZIP           read the notebook's vocals zip, then finish those artists
   finish ARTIST...     pick the best 5 s, level, fade, encode MP3, write review.html
   redo ARTIST --clip N [--song TITLE | --rank R] [--at M:SS] [--video YOUTUBE_ID]
+  rechoose ARTIST... [--clips 1,2,3,4] [--ban TITLE]   pick the songs again (e.g. after changing
+                       the rules); clips whose song stays the same are kept as they are
+  swap ARTIST A B      swap the songs of clips A and B (also in the editor: the arrows)
+  era ARTIST...        show each artist's prime years and which picks fall outside them
   approve ARTIST [--date YYYY-MM-DD] [--replace]
   songs ARTIST         list the ranked catalog (to pick --song / --rank)
 """
@@ -39,6 +51,7 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import math
 import os
 import re
 import shutil
@@ -67,15 +80,19 @@ MODEL = "model_bs_roformer_ep_317_sdr_12.9755.ckpt"
 USER_AGENT = "SingerGameClipTool/0.1 (prototype)"
 
 CLIP = 5.0          # final clip length (s)
-PAD_BEFORE = 2.0    # window around the lyric line that goes through the model (10 s in all)
-PAD_AFTER = 3.0
-FALLBACK_WINDOW = 16.0  # no usable lyrics: separate this much and take the most-sung 5 s
+LEAD = 0.25         # the 5 s window starts this long before its lyric line (timestamps run late)
+FALLBACK_AT = 0.3   # no usable lyrics: the window starts this far into the song (check it by ear)
 SONGS_FRESH_DAYS = 7
+DEPTH = [5e6, 15e6, 50e6, 150e6]  # target total streams for clips 1-4 (clip 5 = biggest hit)
 LABELS = ["Deep cut", "Lesser-known song", "Known song", "Popular song", "Biggest hit"]
 
 VARIANT = re.compile(
-    r"\b(live|demo|acoustic|remix|mix|instrumental|karaoke|sessions?|commentary|interview|"
+    r"\b(live|demo|acoustic|remix|mix|reanimation|re(?=:)|instrumental|karaoke|sessions?|commentary|interview|"
     r"a ?cappella|unplugged|rehearsal|bbc|stripped|orchestral|piano version|sped up|slowed)\b", re.I)
+HOLIDAY = re.compile(r"christmas|xmas|santa|rudolph|silent night|jingle|mistletoe|snowman|sleigh|"
+                     r"winter wonderland|holiday|noel|hallelujah|o holy|let it snow|frosty|reindeer", re.I)
+TRIBUTE = re.compile(r"karaoke|tribute|originally performed|made famous|in the style of|lullaby|"
+                     r"renditions?|performs|instrumental|cover|piano version|string quartet", re.I)
 COLLAB = re.compile(r"[(\[]\s*(feat|ft|with)\b|\bfeat\.", re.I)  # another singer on the track
 SKIP_TITLE = re.compile(r"\b(intro|interlude|skit|outro|prelude|reprise)\b", re.I)
 BAD_UPLOAD = re.compile(
@@ -231,13 +248,13 @@ def split_title(title: str) -> tuple[str, bool]:
     m = re.match(r"^(.*?)\s*[(\[](?:feat|ft|with)\b[^)\]]*$", base, re.I)  # cut off by Kworb: "(feat. A, B, The Ameri"
     if m:
         base, extra = m.group(1), ["feat"]
-    m = re.match(r"^(.*?)\s+-\s+(.*)$", base)
+    m = re.match(r"^(.*?)\s+[-\u2013\u2014]\s+(.*)$", base)  # "Song - Live", "Song \u2013 string version"
     if m:
         base, extra = m.group(1), [m.group(2)]
     while True:  # trailing (feat. X) / [Remastered 2009] / (Live) ...
         m = re.match(r"^(.*?)\s*[(\[]([^()\[\]]*)[)\]]\s*$", base)
         if not m or not re.search(r"\b(feat|ft|with|remaster|live|demo|version|edit|remix|mix|mono|"
-                                  r"stereo|acoustic|instrumental|session|deluxe|bonus|from|taylor)",
+                                  r"stereo|acoustic|instrumental|session|deluxe|bonus|from|taylor|reanimation|re(?=:))",
                                   m.group(2), re.I):
             break
         base, extra = m.group(1), extra + [m.group(2)]
@@ -301,6 +318,190 @@ def track_credits(track_id: str) -> list[str]:
     return _CREDITS[track_id]
 
 
+_LENGTHS: dict[str, int | None] | None = None
+
+
+def track_length(track_id: str) -> int | None:
+    """Length in seconds of a Spotify track (from its public page), cached. None if unknown."""
+    global _LENGTHS
+    path = KWORB_CACHE / "spotify_lengths.json"
+    if _LENGTHS is None:
+        _LENGTHS = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    if not track_id:
+        return None
+    if track_id not in _LENGTHS:
+        try:
+            text = http_get(f"https://open.spotify.com/track/{track_id}") or ""
+        except Exception:  # noqa: BLE001
+            return None
+        m = re.search(r'music:duration" content="(\d+)"', text)
+        _LENGTHS[track_id] = int(m.group(1)) if m else None
+        KWORB_CACHE.mkdir(exist_ok=True)
+        save_json(path, _LENGTHS)
+        time.sleep(0.3)
+    return _LENGTHS[track_id]
+
+
+def target_indices(songs: list[dict], depth: list[float]) -> list[int]:
+    """Clip 1..5 catalog indices: clips 1-4 the song nearest each target stream count (on a
+    log scale), clip 5 the top song. Kept distinct and getting deeper toward clip 1."""
+    streams = [max(1, s["streams"]) for s in songs]
+    idx = [min(range(len(streams)), key=lambda i: abs(math.log(streams[i] / w))) for w in depth] + [0]
+    for k in range(3, -1, -1):
+        idx[k] = max(idx[k], idx[k + 1] + 1)
+    idx[0] = min(idx[0], len(songs) - 1)  # a small catalog: keep them inside it, still distinct
+    for k in range(1, 4):
+        idx[k] = min(idx[k], idx[k - 1] - 1)
+    return idx
+
+
+_DATES: dict[str, str] | None = None
+
+
+def track_year(track_id: str) -> int | None:
+    """Release year of a Spotify track (from its public page), cached. None if unknown."""
+    global _DATES
+    path = KWORB_CACHE / "spotify_dates.json"
+    if _DATES is None:
+        _DATES = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    if not track_id:
+        return None
+    if track_id not in _DATES:
+        try:
+            text = http_get(f"https://open.spotify.com/track/{track_id}") or ""
+        except Exception:  # noqa: BLE001
+            return None
+        m = re.search(r'music:release_date" content="(\d{4})', text)
+        _DATES[track_id] = m.group(1) if m else ""
+        KWORB_CACHE.mkdir(exist_ok=True)
+        save_json(path, _DATES)
+        time.sleep(0.3)
+    return int(_DATES[track_id]) if _DATES[track_id] else None
+
+
+_YEARS: dict[str, int | None] | None = None
+_RELEASED: dict[str, str | None] | None = None
+
+
+def _itunes_first_release(title: str, artist: str) -> tuple[bool, str | None]:
+    """(answered, earliest release date YYYY-MM-DD of that title by that artist) from iTunes."""
+    want, who = norm(title), norm(artist)
+    url = "https://itunes.apple.com/search?" + urllib.parse.urlencode(
+        {"term": f"{artist} {title}", "entity": "song", "limit": 50, "country": "US"})
+    data = None
+    for wait in (0, 20, 60):  # it allows ~20 searches a minute
+        time.sleep(wait)
+        try:
+            data = http_get(url, as_json=True)
+            break
+        except Exception:  # noqa: BLE001
+            continue
+    time.sleep(3)
+    if data is None:
+        return False, None
+    def theirs(r: dict) -> bool:
+        name, track = r.get("artistName", ""), r.get("trackName", "")
+        if TRIBUTE.search(f"{name} {track} {r.get('collectionName', '')}"):
+            return False
+        names = [norm(x) for x in re.split(r"\s*(?:&|,| and | x | feat\.? | with )\s*", name, flags=re.I)]
+        featured = re.search(r"[(\[]\s*(?:feat|ft|with)\b[^)\]]*" + re.escape(artist), track, re.I)
+        return who in names or bool(featured)
+
+    dates = [r["releaseDate"][:10] for r in data.get("results", [])
+             if r.get("releaseDate") and norm(split_title(r.get("trackName", ""))[0]) == want and theirs(r)]
+    return True, min(dates) if dates else None
+
+
+def _load_year_caches() -> None:
+    global _YEARS, _RELEASED
+    if _YEARS is None:
+        path = KWORB_CACHE / "release_years.json"
+        _YEARS = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    if _RELEASED is None:
+        path = KWORB_CACHE / "release_dates.json"
+        _RELEASED = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def _year_key(title: str, artist: str, track: str) -> str:
+    return track or f"{norm(artist)}|{norm(title)}"
+
+
+def song_date(title: str, artist: str, track: str = "", fetch: bool = True) -> str | None:
+    """Date a song first came out (YYYY-MM-DD), from iTunes; cached. fetch=False: cache only."""
+    _load_year_caches()
+    key = _year_key(title, artist, track)
+    if key in _RELEASED or not fetch:
+        return _RELEASED.get(key)
+    answered, first = _itunes_first_release(title, artist)
+    if answered:
+        _RELEASED[key] = first
+        save_json(KWORB_CACHE / "release_dates.json", _RELEASED)
+    return first
+
+
+def song_year(title: str, artist: str, track: str = "", fetch: bool = True) -> int | None:
+    """Year a song first came out. Spotify dates a track by its album, often a reissue or
+    compilation (or Taylor's Version), so this asks the iTunes search for the earliest release
+    of that title by that artist; Spotify's date is the fallback. Cached."""
+    _load_year_caches()
+    key = _year_key(title, artist, track)
+    if key in _YEARS or not fetch:
+        return _YEARS.get(key)
+    first = song_date(title, artist, track)
+    answered = key in _RELEASED
+    year = int(first[:4]) if first else (track_year(track) if track and answered else None)
+    if answered:
+        _YEARS[key] = year
+        KWORB_CACHE.mkdir(exist_ok=True)
+        save_json(KWORB_CACHE / "release_years.json", _YEARS)
+    return year
+
+
+def year_of(song: dict) -> int | None:
+    return song_year(song["title"], song.get("source", ""), song.get("track", ""))
+
+
+ERA_SLACK = 2  # years either side of the prime that still count
+
+
+def prime_era(songs: list[dict]) -> tuple[int, int] | None:
+    """The years an artist's biggest songs came out: the stream-weighted 10th-90th percentile
+    of the release years of the songs making up 75% of their top-40 streams, plus ERA_SLACK."""
+    top = songs[:40]
+    total = sum(s["streams"] for s in top)
+    core, acc = [], 0
+    for s in top:
+        core.append(s)
+        acc += s["streams"]
+        if acc >= 0.75 * total and len(core) >= 8:
+            break
+    dated = sorted((y, s["streams"]) for s in core if (y := year_of(s)))
+    if len(dated) < 3:
+        return None
+    weight = sum(w for _, w in dated)
+
+    def pct(q: float) -> int:
+        acc = 0
+        for y, w in dated:
+            acc += w
+            if acc >= q * weight:
+                return y
+        return dated[-1][0]
+
+    return pct(0.10) - ERA_SLACK, pct(0.90) + ERA_SLACK
+
+
+def plan_era(plan: dict, songs: list[dict]) -> tuple[int, int] | None:
+    era = plan.get("options", {}).get("era")
+    if era == "off":
+        return None
+    if era:
+        return tuple(era)
+    auto = prime_era(songs)
+    plan["era_auto"] = list(auto) if auto else None
+    return auto
+
+
 def target_ranks(n_songs: int, deepest: int) -> list[int]:
     """Clip 1..5 target ranks, geometric from `deepest` down to 1 (e.g. 40, 16, 6, 3, 1)."""
     d = max(1, min(n_songs, deepest))
@@ -322,11 +523,15 @@ def ydl_opts(**extra) -> dict:
     return opts
 
 
-def yt_candidates(artist: str, title: str) -> list[dict]:
+def yt_candidates(artist: str, title: str, length: int | None = None, avoid: set[str] | None = None) -> list[dict]:
+    """YouTube uploads of the song, most trustworthy first. With `length` (Spotify's, in s):
+    official tracks within 5 s, the artist's own channel (e.g. the music video) within 10 s, and
+    other uploads within 4 s; the rest (live, extended, re-recorded...) are dropped."""
     from yt_dlp import YoutubeDL
-    out, seen = [], set()
+    out, seen = [], set(avoid or ())
     queries = [f"https://music.youtube.com/search?q={urllib.parse.quote(f'{artist} {title}')}#songs",
-               f"ytsearch8:{artist} {title} official audio"]
+               f"ytsearch8:{artist} {title} official audio",
+               f"ytsearch8:{artist} {title}"]
     with YoutubeDL(ydl_opts(extract_flat="in_playlist", skip_download=True)) as ydl, \
             YoutubeDL(ydl_opts(skip_download=True)) as details:
         for q in queries:
@@ -361,8 +566,25 @@ def yt_candidates(artist: str, title: str) -> list[dict]:
                 out.append({"id": vid, "title": ytitle, "channel": channel,
                             "duration": e.get("duration"),
                             "official": q.startswith("https://music") or channel.endswith(" - Topic")})
-    out.sort(key=lambda c: not c["official"])  # stable: YouTube Music tracks (= streaming masters) first
-    return out
+    def tier(c: dict) -> int | None:
+        own = c["official"] or similar(artist, re.sub(r"(vevo| - topic)$", "", c["channel"], flags=re.I)) >= 0.8
+        if length is None or not c["duration"]:
+            return 0 if c["official"] else 1 if own else 2
+        off = abs(c["duration"] - length)
+        if c["official"] and off <= 5:
+            return 0
+        if own and off <= 10:
+            return 1
+        if off <= 4:
+            return 2
+        return None
+
+    ranked = [(t, c) for c in out if (t := tier(c)) is not None]
+    dropped = len(out) - len(ranked)
+    if dropped:
+        log(f"    ignored {dropped} upload(s) whose length doesn't match the record ({length} s)")
+    ranked.sort(key=lambda x: x[0])  # stable within a tier
+    return [c for _, c in ranked]
 
 
 def parse_lrc(text: str) -> list[tuple[float, str]]:
@@ -402,14 +624,15 @@ def match_upload(yts: list[dict], lyrs: list[dict], forced: str | None) -> tuple
     if forced:
         yts = [y for y in yts if y["id"] == forced] or [{"id": forced, "title": "", "channel": "",
                                                           "duration": None, "official": False}]
-    for tol in (1.5, 3.0):
+    for tol in (1.5, 3.0, 6.0):
         for y in yts:
             if not y["duration"]:
                 continue
             near = [l for l in lyrs if abs(l["duration"] - y["duration"]) <= tol]
             if near:
                 best = min(near, key=lambda l: abs(l["duration"] - y["duration"]))
-                note = "" if tol <= 1.5 else "lyrics timing may be off by a second or two"
+                note = "" if tol <= 1.5 else "lyrics timing may be off by a second or two" if tol <= 3 \
+                    else "lyrics timing may be off by a few seconds: check the window"
                 return y, best, note
     if yts:
         return yts[0], None, "no synced lyrics matching this upload; clip picked by vocal loudness"
@@ -548,7 +771,11 @@ def prepare_song(plan: dict, clip: dict, song: dict, *, at: float | None = None,
     wd = work_dir(plan["artist"]["id"])
     title, source = song["title"], song["source"]
     log(f"  clip {clip['n']}: {title} ({source}, rank {song['rank']}, {song['streams']:,} streams)")
-    yts = yt_candidates(source, title)
+    avoid = set(plan.get("options", {}).get("bad_videos", []))
+    yts = yt_candidates(source, title, track_length(song.get("track", "")), avoid)
+    flat = lambda t: t.lower().replace("\u2019", "'").replace("\u2018", "'")  # noqa: E731  curly quotes
+    words = [flat(w) for w in plan.get("options", {}).get("avoid_upload", [])]
+    yts = [y for y in yts if not any(w in flat(y["title"]) for w in words)]
     lyrs = lyrics_candidates(source, title)
     upload, lyr, note = match_upload(yts, lyrs, video)
     if upload is None:
@@ -570,25 +797,27 @@ def prepare_song(plan: dict, clip: dict, song: dict, *, at: float | None = None,
         return False
     duration = media_duration(audio)
     # re-match against the real file length (the search's duration is rounded, or unknown for --video)
-    near = sorted((abs(l["duration"] - duration), i) for i, l in enumerate(lyrs) if abs(l["duration"] - duration) <= 3.0)
+    near = sorted((abs(l["duration"] - duration), i) for i, l in enumerate(lyrs) if abs(l["duration"] - duration) <= 6.0)
     lyr = lyrs[near[0][1]] if near else None
     if lyr is None:
         note = "no synced lyrics match this upload; clip picked by vocal loudness" if at is None else ""
     else:
-        note = "" if near[0][0] <= 1.5 else "lyrics timing may be off by a second or two"
+        note = "" if near[0][0] <= 1.5 else "lyrics timing may be off by a second or two" if near[0][0] <= 3 \
+            else "lyrics timing may be off by a few seconds: check the window"
     lines = lyr["lines"] if lyr else []
-    chorus = clip["n"] == 5
+    # a song they're only featured on: they usually sing the hook, so start at a chorus
+    chorus = clip["n"] == 5 or bool(plan.get("options", {}).get("chorus")) or bool(song.get("feature"))
     if at is not None:
         anchor, how = at, "set by hand"
     else:
         anchor, how = pick_anchor(lines, chorus) if lines else (None, "")
     if anchor is None:
         anchor, how = None, "loudest vocals"
-        start = min(max(0.0, duration * 0.3), max(0.0, duration - FALLBACK_WINDOW))
-        length = FALLBACK_WINDOW
+        start = min(max(0.0, duration * FALLBACK_AT), max(0.0, duration - CLIP))
+        length = min(CLIP, duration)
     else:
-        start = max(0.0, anchor - PAD_BEFORE)
-        length = min(anchor + CLIP + PAD_AFTER, duration) - start
+        start = min(max(0.0, anchor - LEAD), max(0.0, duration - CLIP))
+        length = min(CLIP, duration)
     win = cut_window(wd, clip["n"], audio, start, length)
     clip.clear()
     clip.update({
@@ -617,11 +846,11 @@ def cut_window(wd: Path, n: int, audio: Path, start: float, length: float) -> Pa
     return win
 
 
-EDIT_WINDOW = PAD_BEFORE + CLIP + PAD_AFTER  # 10 s: the window the editor lets you move
+EDIT_WINDOW = CLIP  # the editor's box is exactly the 5 s that plays
 
 
 def set_window(plan: dict, clip: dict, start: float) -> None:
-    """Move a clip's window to start..start+10 s of the same song (no new download).
+    """Move a clip's 5 s window to start..start+5 s of the same song (no new download).
     The clip is left 'prepared': separate + finish it next. Used by scripts/editor.py."""
     wd = work_dir(plan["artist"]["id"])
     audio = wd / "audio" / clip["audio"]
@@ -633,7 +862,7 @@ def set_window(plan: dict, clip: dict, start: float) -> None:
         clip.pop(key, None)
     clip.update({
         "window_start": round(start, 3), "window_length": round(length, 3),
-        "anchor": round(start + (length - CLIP) / 2, 3),  # the 5 s clip is picked near the middle
+        "anchor": round(start, 3),  # the window is the clip
         "how": "set in editor", "status": "prepared",
         "notes": [x for x in clip.get("notes", []) if not x.startswith("only ")],
     })
@@ -670,12 +899,39 @@ def prepare_artist(q: str, args, artists: list[dict]) -> str | None:
     wd = work_dir(artist["id"])
     save_json(wd / "catalog.json", songs)
     plan = {"artist": artist, "sources": sources, "shared_with": others,
-            "prepared": datetime.now(timezone.utc).isoformat(timespec="seconds"), "clips": []}
-    targets = target_ranks(len(songs), args.deepest)
-    used: set[str] = set()
-    for n in range(5, 0, -1):  # biggest hit first: it must not lose its song to a neighbour
+            "prepared": datetime.now(timezone.utc).isoformat(timespec="seconds"), "clips": [],
+            "options": {"depth": args.depth, "deepest": args.deepest, "era": args.era,
+                        "before": args.before, "chorus": args.chorus, "features": args.features}}
+    for clip in choose_clips(plan, songs, [5, 4, 3, 2, 1], set()):
+        plan["clips"].append(clip)
+    plan["clips"].sort(key=lambda c: c["n"])
+    save_plan(plan)
+    return artist["id"]
+
+
+def clip_targets(plan: dict, songs: list[dict]) -> list[int]:
+    opts = plan.get("options", {})
+    if opts.get("deepest"):
+        return [r - 1 for r in target_ranks(len(songs), opts["deepest"])]
+    return target_indices(songs, opts.get("depth") or DEPTH)
+
+
+def choose_clips(plan: dict, songs: list[dict], numbers: list[int], used: set[str],
+                 keep: dict[int, dict] | None = None) -> list[dict]:
+    """Pick and prepare a song for each clip number (biggest hit first, so it keeps its song).
+    `used`: titles (normalised) other clips already have. `keep`: current clips; one whose song
+    would be picked again is returned unchanged (with any window set in the editor)."""
+    targets = clip_targets(plan, songs)
+    before = plan.get("options", {}).get("before")
+    banned = {norm(t) for t in plan.get("options", {}).get("ban", [])}
+    era = plan_era(plan, songs)
+    if era:
+        log(f"  prime: {era[0]}-{era[1]}")
+    out = []
+    for n in sorted(numbers, reverse=True):
         clip = {"n": n}
-        target = targets[n - 1] - 1
+        target = targets[n - 1]
+        hits_in_era = 0  # clip 5: one of the top 3 songs (of their prime, when an era is set)
         # songs credited "feat./with" someone come last: the clip could catch the other singer
         penalty = max(3, target // 2)
         near = sorted(range(len(songs)), key=lambda i: (abs(i - target), i))
@@ -683,14 +939,43 @@ def prepare_artist(q: str, args, artists: list[dict]) -> str | None:
             if len(track_credits(songs[i]["track"])) > 1:
                 songs[i]["collab"] = True
                 songs[i]["credits"] = track_credits(songs[i]["track"])
-        order = sorted(range(len(songs)), key=lambda i: (abs(i - target) + penalty * songs[i].get("collab", False), i))
+        # featured songs, when allowed, are collabs by nature: no penalty (they start at a chorus)
+        order = sorted(range(len(songs)), key=lambda i: (
+            abs(i - target) + penalty * (songs[i].get("collab", False) and not songs[i].get("feature")), i))
         tried = 0
         for i in order:
             song = songs[i]
             if norm(song["title"]) in used:
                 continue
-            if n == 5 and i > 2:
+            if n == 5 and not era and i > 2:
                 continue
+            if norm(song["title"]) in banned:
+                continue
+            if before and (year_of(song) or 0) >= before:
+                log(f"    skipped {song['title']}: released {year_of(song)}")
+                continue
+            year = year_of(song) if era else None
+            if era and not year and plan.get("options", {}).get("era") not in (None, "off"):
+                log(f"    skipped {song['title']}: release year unknown")
+                continue
+            if plan.get("options", {}).get("no_holiday") and HOLIDAY.search(song["title"]):
+                continue
+            if era and year and not era[0] <= year <= era[1]:
+                log(f"    skipped {song['title']}: {year}, outside their prime")
+                continue
+            if n == 5 and era:
+                hits_in_era += 1
+                if hits_in_era > 3:
+                    break
+            old = (keep or {}).get(n)
+            wd = work_dir(plan["artist"]["id"])
+            have = (wd / "vocals" / f"{n}.wav").exists() if (old or {}).get("status") == "done" \
+                else (wd / "windows" / f"{n}.wav").exists()
+            if old and have and old.get("status") in ("prepared", "done") and norm(old.get("title") or "") == norm(song["title"]):
+                log(f"  clip {n}: keeps {song['title']}")
+                clip = old
+                used.add(norm(song["title"]))
+                break
             strict = n < 5 and tried < 3  # for clips 1-4, prefer songs with synced lyrics
             tried += 1
             try:
@@ -703,12 +988,10 @@ def prepare_artist(q: str, args, artists: list[dict]) -> str | None:
                 break
             if tried >= 8:
                 break
-        if clip.get("status") != "prepared":
+        if clip.get("status") not in ("prepared", "done"):
             clip.update({"status": "failed", "notes": ["no usable song near this rank"]})
-        plan["clips"].append(clip)
-    plan["clips"].sort(key=lambda c: c["n"])
-    save_plan(plan)
-    return artist["id"]
+        out.append(clip)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -861,6 +1144,16 @@ def finish_clip(plan: dict, clip: dict) -> None:
     vocals, sr = sf.read(str(wd / "vocals" / f"{n}.wav"), always_2d=True)
     anchor_in = clip["anchor"] - clip["window_start"] if clip.get("anchor") is not None else None
     start, frac, level = best_start(vocals, sr, anchor_in)
+    if clip["window_length"] > CLIP + 0.05:  # an older 10 s window (or a no-lyrics one): keep just the 5 s
+        a, b = int(start * sr), int((start + CLIP) * sr)
+        sf.write(str(wd / "vocals" / f"{n}.wav"), vocals[a:b], sr)
+        win, wsr = sf.read(str(wd / "windows" / f"{n}.wav"), always_2d=True)
+        sf.write(str(wd / "windows" / f"{n}.wav"), win[int(start * wsr): int((start + CLIP) * wsr)], wsr, subtype="PCM_16")
+        clip["window_start"] = round(clip["window_start"] + start, 3)
+        clip["window_length"] = CLIP
+        clip["anchor"] = clip["window_start"]
+        vocals = vocals[a:b]
+        start, frac, level = best_start(vocals, sr, 0.0)
     seg = vocals[int(start * sr): int((start + CLIP) * sr)]
     peak_db = 20 * np.log10(max(float(np.abs(seg).max()), 1e-6))
     gain = min(-20.0 - level, -1.0 - peak_db)  # voiced parts at ~-20 dBFS, peaks under -1 dBFS
@@ -985,7 +1278,13 @@ def cmd_redo(args) -> None:
         raise SystemExit(f'"{song["title"]}" is already used by another clip.')
     at = parse_time(args.at) if args.at else None
     same_song = norm(clip.get("title") or "") == norm(song["title"])
-    video = args.video or ((clip.get("youtube") or {}).get("id") if same_song else None)
+    if args.bad_video:  # never use the current upload (or the given ones) again
+        bad = plan.setdefault("options", {}).setdefault("bad_videos", [])
+        for vid in args.bad_video:
+            vid = (clip.get("youtube") or {}).get("id") if vid == "current" else vid
+            if vid and vid not in bad:
+                bad.append(vid)
+    video = args.video or ((clip.get("youtube") or {}).get("id") if same_song and not args.bad_video else None)
     if not prepare_song(plan, clip, song, at=at, video=video):
         raise SystemExit("Couldn't prepare that song.")
     save_plan(plan)
@@ -994,9 +1293,118 @@ def cmd_redo(args) -> None:
         log("  note: clips are no longer in order of popularity")
     if args.colab:
         cmd_pack([aid])
+    elif args.separate:
+        cmd_separate([aid])
+        cmd_finish([aid])
+    else:
+        log("  prepared: check it in the editor, then run the vocal model")
+
+
+def cmd_rechoose(args) -> None:
+    """Pick songs again for some clips of already-prepared artists, with the current rules.
+    Clips whose song doesn't change are kept as they are."""
+    numbers = sorted({int(x) for x in args.clips.split(",")})
+    for q in args.artists:
+        try:
+            rechoose_artist(q, numbers, args)
+        except (Exception, SystemExit) as err:  # noqa: BLE001  keep going with the others
+            log(f"  {q}: failed: {err}")
+
+
+def rechoose_artist(q: str, numbers: list[int], args) -> None:
+    aid = plan_id(q)
+    plan = load_plan(aid)
+    opts = plan.setdefault("options", {})
+    opts.pop("deep_streams", None)  # the old single-target rule
+    for key in ("depth", "before", "chorus", "features", "era", "no_holiday"):
+        if getattr(args, key) is not None:
+            opts[key] = getattr(args, key)
+    for word in args.avoid_upload or []:
+        if word.lower() not in [w.lower() for w in opts.setdefault("avoid_upload", [])]:
+            opts["avoid_upload"].append(word)
+    for title in args.ban or []:
+        if norm(title) not in {norm(t) for t in opts.setdefault("ban", [])}:
+            opts["ban"].append(title)
+    if args.depth is not None:
+        opts["deepest"] = None
+    log(f"\n{plan['artist']['name']} ({aid}): choosing clips {numbers}")
+    songs = build_catalog(plan["sources"], bool(opts.get("features")))
+    save_json(work_dir(aid) / "catalog.json", songs)
+    current = {c["n"]: c for c in plan["clips"]}
+    used = {norm(c["title"]) for c in plan["clips"] if c["n"] not in numbers and c.get("title")}
+    for clip in choose_clips(plan, songs, numbers, used, keep=current):
+        if clip.get("status") == "failed" and current.get(clip["n"], {}).get("title"):
+            log(f"  clip {clip['n']}: no new song found; keeping {current[clip['n']]['title']}")
+            continue
+        current[clip["n"]] = clip
+    plan["clips"] = [current[n] for n in sorted(current)]
+    save_plan(plan)
+
+
+def swap_clips(plan: dict, a: int, b: int) -> None:
+    """Swap the songs (and all their files) of clips a and b."""
+    if a == b:
         return
-    cmd_separate([aid])
-    cmd_finish([aid])
+    wd = work_dir(plan["artist"]["id"])
+    ca = next(c for c in plan["clips"] if c["n"] == a)
+    cb = next(c for c in plan["clips"] if c["n"] == b)
+    for pat in ("windows/{}.wav", "vocals/{}.wav", "clips/{}.mp3", "clips/{}-mix.mp3"):
+        pa, pb = wd / pat.format(a), wd / pat.format(b)
+        tmp = wd / pat.format(f"swap-{a}")
+        if pa.exists():
+            pa.replace(tmp)
+        if pb.exists():
+            pb.replace(pa)
+        if tmp.exists():
+            tmp.replace(pb)
+    da = {k: v for k, v in ca.items() if k not in ("n", "label")}
+    db = {k: v for k, v in cb.items() if k not in ("n", "label")}
+    for c, d, n in ((ca, db, a), (cb, da, b)):
+        c.clear()
+        c.update({"n": n, "label": LABELS[n - 1], **d})
+    plan["clips"].sort(key=lambda c: c["n"])
+
+
+def cmd_era(ids: list[str]) -> None:
+    for aid in ids:
+        plan = load_plan(aid)
+        songs = json.loads((work_dir(aid) / "catalog.json").read_text(encoding="utf-8"))
+        era = plan_era(plan, songs)
+        name = plan["artist"]["name"]
+        print(f"\n{name}: prime {era[0]}-{era[1]}" if era else f"\n{name}: prime unknown")
+        for c in plan["clips"]:
+            y = song_year(c.get("title") or "", c.get("source") or "", c.get("spotify_track") or "")
+            flag = "  << outside" if era and y and not era[0] <= y <= era[1] else ""
+            print(f"  {c['n']}. {c.get('title')}  ({y or '?'}, {c.get('source')}){flag}")
+
+
+def cmd_dates(ids: list[str]) -> None:
+    """Look up the release date of every clip's song (shown in the editor)."""
+    for aid in ids:
+        plan = load_plan(aid)
+        for c in plan["clips"]:
+            if c.get("title"):
+                d = song_date(c["title"], c.get("source") or "", c.get("spotify_track") or "")
+                log(f"  {plan['artist']['name']} {c['n']}. {c['title']}: {d or '?'}")
+
+
+def cmd_trim(ids: list[str]) -> None:
+    """Cut prepared windows longer than 5 s (older runs) down to the 5 s from their lyric line."""
+    for aid in ids:
+        plan = load_plan(aid)
+        wd = work_dir(aid)
+        changed = 0
+        for c in plan["clips"]:
+            if c.get("status") != "prepared" or (c.get("window_length") or 0) <= CLIP + 0.05:
+                continue
+            lo, hi = c["window_start"], c["window_start"] + c["window_length"] - CLIP
+            want = c["anchor"] - LEAD if c.get("anchor") is not None else lo + (hi - lo) / 2
+            start = min(max(lo, want), hi)
+            cut_window(wd, c["n"], wd / "audio" / c["audio"], start, CLIP)
+            c.update({"window_start": round(start, 3), "window_length": CLIP})
+            changed += 1
+        save_plan(plan)
+        log(f"{plan['artist']['name']}: {changed} window(s) trimmed to {CLIP:g} s")
 
 
 def cmd_songs(query: str, limit: int) -> None:
@@ -1079,13 +1487,33 @@ def cmd_approve(args) -> None:
 
 # ---------------------------------------------------------------------------
 
+def era_arg(text: str):
+    if text.lower() == "off":
+        return "off"
+    m = re.fullmatch(r"(\d{4})-(\d{4})", text.strip())
+    if not m:
+        raise argparse.ArgumentTypeError("use YEAR-YEAR, e.g. 1997-2005, or 'off'")
+    return [int(m.group(1)), int(m.group(2))]
+
+
+def depth_arg(text: str) -> list[float]:
+    vals = [float(x) * 1e6 for x in text.split(",")]
+    if len(vals) != 4:
+        raise argparse.ArgumentTypeError("give 4 numbers (millions of streams for clips 1-4)")
+    return vals
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def prep_args(sp):
         sp.add_argument("artists", nargs="+", help="artist id, name, or band name")
-        sp.add_argument("--deepest", type=int, default=40, help="catalog rank of clip 1 (default 40)")
+        sp.add_argument("--depth", type=depth_arg, help="target streams for clips 1-4 in millions (default 5,15,50,150)")
+        sp.add_argument("--deepest", type=int, help="pick clip 1 by catalog rank instead (old behaviour)")
+        sp.add_argument("--before", type=int, help="skip songs released in or after this year")
+        sp.add_argument("--chorus", action="store_true", help="start every clip at a chorus, not a verse")
+        sp.add_argument("--era", type=era_arg, help="only songs from these years, e.g. 1997-2005 (default: their prime; 'off')")
         sp.add_argument("--features", action="store_true", help="also use songs they're only featured on")
         sp.add_argument("--spotify-id", action="append", help="extra Spotify artist id to take songs from")
 
@@ -1104,6 +1532,26 @@ def main() -> int:
     r.add_argument("--at", help="start time in the song, e.g. 1:02.5")
     r.add_argument("--video", help="YouTube video id to use")
     r.add_argument("--colab", action="store_true", help="pack for Colab instead of separating here")
+    r.add_argument("--separate", action="store_true", help="also run the vocal model now")
+    r.add_argument("--bad-video", action="append", help="never use this YouTube upload ('current' = the one it has now)")
+    rc = sub.add_parser("rechoose", help="pick songs again for some clips (keeps unchanged ones)")
+    rc.add_argument("artists", nargs="+")
+    rc.add_argument("--clips", default="1,2,3,4", help="clip numbers, e.g. 1,2,3,4 (default)")
+    rc.add_argument("--depth", type=depth_arg, help="target streams for clips 1-4 in millions, e.g. 5,15,50,150")
+    rc.add_argument("--before", type=int, help="skip songs released in or after this year")
+    rc.add_argument("--chorus", action="store_true", default=None, help="start every clip at a chorus")
+    rc.add_argument("--features", action="store_true", default=None, help="also use songs they're only featured on")
+    rc.add_argument("--era", type=era_arg, help="only songs from these years, e.g. 1997-2005, or 'off'")
+    rc.add_argument("--ban", action="append", help="never use this song (repeatable)")
+    rc.add_argument("--no-holiday", action="store_true", default=None, help="skip Christmas/holiday songs")
+    rc.add_argument("--avoid-upload", action="append", help="skip YouTube uploads with this in the title, e.g. \"Taylor's Version\"")
+    sw = sub.add_parser("swap", help="swap the songs of two clips")
+    sw.add_argument("artist")
+    sw.add_argument("a", type=int, choices=range(1, 6))
+    sw.add_argument("b", type=int, choices=range(1, 6))
+    sub.add_parser("era", help="show prime years and picks outside them").add_argument("artists", nargs="*")
+    sub.add_parser("trim", help="cut prepared windows down to 5 s").add_argument("artists", nargs="*")
+    sub.add_parser("dates", help="look up each clip's release date").add_argument("artists", nargs="*")
     a = sub.add_parser("approve", help="add the clips as a day's puzzle")
     a.add_argument("artist")
     a.add_argument("--date", help="YYYY-MM-DD (default: first free day from today, UTC)")
@@ -1134,6 +1582,20 @@ def main() -> int:
         cmd_redo(args)
     elif args.cmd == "approve":
         cmd_approve(args)
+    elif args.cmd == "swap":
+        plan = load_plan(plan_id(args.artist))
+        swap_clips(plan, args.a, args.b)
+        save_plan(plan)
+        write_review(plan)
+        log(f"swapped clips {args.a} and {args.b}")
+    elif args.cmd == "era":
+        cmd_era([plan_id(x) for x in args.artists] or [d.parent.name for d in sorted(WORK.glob("*/plan.json"))])
+    elif args.cmd == "dates":
+        cmd_dates([plan_id(x) for x in args.artists] or [d.parent.name for d in sorted(WORK.glob("*/plan.json"))])
+    elif args.cmd == "trim":
+        cmd_trim([plan_id(x) for x in args.artists] or [d.parent.name for d in sorted(WORK.glob("*/plan.json"))])
+    elif args.cmd == "rechoose":
+        cmd_rechoose(args)
     elif args.cmd == "songs":
         cmd_songs(args.artist, args.limit)
     return 0

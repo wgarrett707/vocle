@@ -20,6 +20,8 @@ export const STORAGE_PREFIX = 'singer-game';
 
 export const ARTISTS_URL = 'data/artists.json';
 export const PUZZLES_URL = 'data/puzzles.json';
+// Local only, never committed: a puzzle for every finished singer (scripts/build_debug.py).
+export const DEBUG_PUZZLES_URL = 'debug/puzzles.json';
 
 // Running on this computer (python -m http.server, etc.), not on the live site.
 const LOCAL_DEV = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) || location.hostname.endsWith('.localhost');
@@ -43,10 +45,15 @@ export const CLIP_COLORS = ['#22C55E', '#3B82F6', '#EC4899', '#8B5CF6', '#F97316
 // from your Firebase project here (README, "Accounts"). These values are not secret:
 // the database rules in firestore.rules are what protect each player's data.
 // null = no accounts: the sign-in button is hidden and progress stays on each device.
-export const FIREBASE_CONFIG = null;
-// export const FIREBASE_CONFIG = {
-//   apiKey: '...',
-//   authDomain: 'your-project.firebaseapp.com',
-//   projectId: 'your-project',
-//   appId: '...',
-// };
+// authDomain: on vocle.io it is vocle.io itself, whose /__/auth/ pages vercel.json passes
+// through to Firebase. Sign-in then stays on one site, which Safari and other browsers that
+// block third-party storage need. Elsewhere (localhost) Firebase's own domain is used.
+const FIREBASE_HOSTS = ['vocle.io', 'www.vocle.io'];
+export const FIREBASE_CONFIG = {
+  apiKey: 'AIzaSyCMwIOWr84yaVfAT8nOZe3Yp2KXdJiJHTc',
+  authDomain: FIREBASE_HOSTS.includes(location.hostname) ? location.hostname : 'vocle-2f17a.firebaseapp.com',
+  projectId: 'vocle-2f17a',
+  storageBucket: 'vocle-2f17a.firebasestorage.app',
+  messagingSenderId: '125981984013',
+  appId: '1:125981984013:web:5a9ad57cc0e3d2861cdc44',
+};

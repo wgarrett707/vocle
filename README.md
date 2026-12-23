@@ -22,6 +22,9 @@ Testing helpers (on while `ALLOW_DEBUG_PARAMS` is `true` in `public/js/config.js
 
 - `?date=2026-12-05` plays another day's puzzle. The three sample puzzles are dated 2026-12-04 to 2026-12-06.
 - `?reset=1` clears your saved progress for that day.
+- `python scripts/build_debug.py` builds a debug puzzle for every singer whose five clips are finished
+  (into `public/debug/`, which is gitignored). Locally, a menu in the bottom-left corner then plays any
+  of them as if it were their day. Those games are never saved, so they don't touch your stats or account.
 
 Debug-date games still count toward stats. Turn the flag off before launch.
 
@@ -219,11 +222,19 @@ the sign-in button is hidden. It uses Firebase (free tier); there is no server o
 1. https://console.firebase.google.com: **Add project** (Google Analytics not needed).
 2. **Build > Authentication > Get started > Sign-in method > Google**: enable, pick a support email, save.
 3. **Build > Firestore Database > Create database** (production mode, any location).
-   Then **Rules**: paste the contents of `firestore.rules` (repo root) and **Publish**.
+   Then **Rules**: paste the contents of `firestore.rules` (repo root) and **Publish**, or with
+   the Firebase CLI (needs Node 22+): `npx firebase-tools deploy --only firestore:rules`
+   (`firebase.json` and `.firebaserc` point it at the rules file and the project).
 4. **Project settings > General > Your apps > Web (`</>`)**: register an app (no hosting needed),
    and copy the `firebaseConfig` values into `FIREBASE_CONFIG` in `public/js/config.js`.
-5. **Authentication > Settings > Authorized domains**: add the domain the site is served from.
-   `localhost` is there already, so it works locally as is.
+5. **Authentication > Settings > Authorized domains**: add the domain the site is served from
+   (`vocle.io`, `www.vocle.io`). `localhost` is there already, so it works locally as is.
+6. On vocle.io, sign-in runs through the site's own domain: `vercel.json` passes `/__/auth/*` and
+   `/__/firebase/*` on to `<project>.firebaseapp.com`, and `config.js` sets `authDomain` to the
+   site's host there. Browsers that block third-party storage (Safari, iOS) need this. For it,
+   **Google Cloud console > APIs & Services > Credentials > the "Web client (auto created by
+   Google Service)" OAuth client > Authorized redirect URIs**: add
+   `https://vocle.io/__/auth/handler` and `https://www.vocle.io/__/auth/handler`.
 
 The config values are not secret (they end up in every visitor's browser anyway); the rules
 are what keep each player's data private: a player can only read and write their own document,
